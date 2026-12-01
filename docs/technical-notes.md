@@ -41,7 +41,7 @@ The test release must be built with `--url http://127.0.0.1:8765`.
 | `hang-dump` | Writes backtraces of every Wine thread. Under Rosetta this can crash 32-bit processes in the prefix. |
 | `doctor` | Writes system, Wine and prefix diagnostics |
 | `wine <prog>` | Runs a program in the prefix, e.g. `wine winecfg` or `wine regedit` |
-| `launcher [DIR]` | Creates `Altium Designer (Wine).app` (default in `~/Applications`) |
+| `launcher [DIR]` | Creates `Altium Designer.app` (default in `~/Applications`) |
 | `reset` | Deletes the prefix and keeps the downloaded Wine |
 | `uninstall` | Deletes the whole install folder (Wine, prefix, Altium, projects stored in the prefix) and the launcher, after you type `delete` |
 

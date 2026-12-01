@@ -22,7 +22,7 @@ your Altium account in the setup window. You can also pass the path with
 The release includes prebuilt patched Wine modules, so Xcode is not required for the default install.
 
 The installer sets up Wine and fonts, runs your Altium installer, and creates
-`~/Applications/Altium Designer (Wine).app`. Downloads are checksum-verified.
+`~/Applications/Altium Designer.app`. Updates move the old **Altium Designer (Wine)** shortcut for the same installation into `~/AltiumWine/backups` by default. Downloads are checksum-verified.
 Use `--terminal` for command-line setup.
 
 - `--altium-installer PATH`

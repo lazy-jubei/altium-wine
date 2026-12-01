@@ -16,7 +16,7 @@ import tempfile
 
 
 MARKER = "# altium-wine app-control loader"
-DEFAULT_ICON = Path.home() / "Applications/Altium Designer (Wine).app/Contents/Resources/AppIcon.icns"
+APPLICATIONS = Path.home() / "Applications"
 
 
 def atomic_copy(source, target):
@@ -51,7 +51,9 @@ def main():
         parser.error("Choose a new .app directory")
     if args.icon is not None and (args.icon.suffix != ".icns" or not args.icon.is_file()):
         parser.error("--icon must point to an existing .icns file")
-    icon = args.icon or DEFAULT_ICON
+    icon = args.icon or APPLICATIONS / "Altium Designer.app/Contents/Resources/AppIcon.icns"
+    if args.icon is None and not icon.is_file():
+        icon = APPLICATIONS / "Altium Designer (Wine).app/Contents/Resources/AppIcon.icns"
     if not (wine / "lib/libMoltenVK.dylib").is_file():
         parser.error("Wine's libMoltenVK.dylib is missing")
     if original.exists():

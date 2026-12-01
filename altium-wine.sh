@@ -13,7 +13,7 @@
 #   hang-dump     backtrace every Wine thread; run this from a 2nd Terminal while something hangs
 #   doctor        write system / Wine / prefix diagnostics to logs/
 #   wine ARGS...  run any command in the Altium prefix, e.g.  wine winecfg   or   wine regedit
-#   launcher [DIR] create "Altium Designer (Wine).app" in DIR (default ~/Applications)
+#   launcher [DIR] create "Altium Designer.app" in DIR (default ~/Applications)
 #   reset         delete the Wine prefix (keeps the downloaded Wine)
 #   uninstall     delete everything under WORK_ROOT (Wine, prefix, Altium, downloads) and the launcher
 #   help
@@ -1023,19 +1023,29 @@ cmd_reset() {
     fi
 }
 
-LAUNCHER_NAME="Altium Designer (Wine).app"
+LAUNCHER_NAME="Altium Designer"
+
+launcher_matches_root() {
+    local script="$1/Contents/MacOS/altium-wine-launcher"
+    [ ! -L "$1" ] && [ -f "$script" ] &&
+        grep -qxF "export ALTIUM_WINE_ROOT=$(printf %q "$WORK_ROOT")" "$script"
+}
 
 cmd_launcher() {  # cmd_launcher [DIR]: a small .app that runs `altium-wine.sh run`, with Altium's icon
-    local dir="${1:-$HOME/Applications}" app exe exe_name name="$LAUNCHER_NAME"
+    local dir="${1:-$HOME/Applications}" app legacy exe exe_name name="$LAUNCHER_NAME"
     exe="$(find_altium_exe)"
     [ -n "$exe" ] || die "Altium isn't installed in $PREFIX yet; install it first."
     exe_name="$(basename "$exe")"
-    # Altium 17 and older (DXP.EXE) get their own name, e.g. "Altium Designer 17 (Wine).app".
+    # Altium 17 and older (DXP.EXE) keep their version in the shortcut name.
     case "$exe_name" in DXP.EXE|dxp.exe)
-        name="Altium Designer $(basename "$(dirname "$exe")" | sed 's/^AD//') (Wine).app" ;;
+        name="$LAUNCHER_NAME $(basename "$(dirname "$exe")" | sed 's/^AD//')" ;;
     esac
-    app="$dir/$name"
+    app="$dir/$name.app"
+    legacy="$dir/$name (Wine).app"
     mkdir -p "$dir" || die "Can't create $dir"
+    if [ -e "$app" ] || [ -L "$app" ]; then
+        launcher_matches_root "$app" || die "Can't replace $app. It belongs to another application or installation."
+    fi
 
     # macOS won't let an app read ~/Downloads, ~/Desktop or ~/Documents (it fails with
     # "Operation not permitted", without a prompt), so the launcher runs a copy of such a kit.
@@ -1071,7 +1081,7 @@ cmd_launcher() {  # cmd_launcher [DIR]: a small .app that runs `altium-wine.sh r
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>${name%.app}</string>
+    <key>CFBundleName</key><string>$name</string>
     <key>CFBundleIdentifier</key><string>local.altium-wine.launcher.$(echo "$WORK_ROOT" | shasum | cut -c1-8)</string>
     <key>CFBundleExecutable</key><string>altium-wine-launcher</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -1089,7 +1099,7 @@ EOF
         printf 'KIT=%q\n' "$kit"
         cat <<'EOF'
 if [ ! -f "$KIT/altium-wine.sh" ]; then
-    osascript -e "display alert \"Altium Designer (Wine)\" message \"The kit is missing: $KIT\""
+    osascript -e "display alert \"Altium Designer\" message \"The kit is missing: $KIT\""
     exit 1
 fi
 # The shortcut has no windows. Let Launch Services retire it immediately
@@ -1097,9 +1107,19 @@ fi
 /usr/bin/nohup /bin/bash "$KIT/altium-wine.sh" run "$@" </dev/null >/dev/null 2>&1 &
 EOF
     } > "$app/Contents/MacOS/altium-wine-launcher"
-    chmod +x "$app/Contents/MacOS/altium-wine-launcher"
+    chmod +x "$app/Contents/MacOS/altium-wine-launcher" || die "Couldn't create the Altium launcher."
+    /usr/bin/plutil -lint "$app/Contents/Info.plist" >/dev/null || die "The Altium launcher has an invalid Info.plist."
+    local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    if launcher_matches_root "$legacy"; then
+        # Keep the previous shortcut as a backup, outside Applications.
+        local backup
+        mkdir -p "$WORK_ROOT/backups" && backup="$(mktemp -d "$WORK_ROOT/backups/launcher.XXXXXXXX")" \
+            || die "Couldn't create a backup for $legacy."
+        "$lsregister" -u "$legacy" 2>/dev/null || true
+        mv "$legacy" "$backup/" || die "Couldn't move $legacy to $backup."
+    fi
     touch "$app"
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null || true
+    "$lsregister" -f "$app" 2>/dev/null || true
     say "Created $app${icon_key:+ (with the Altium icon)}"
 }
 
@@ -1124,9 +1144,8 @@ cmd_uninstall() {
     if select_wine; then WINEPREFIX="$PREFIX" "$WINESERVER" -k 2>/dev/null; sleep 1; fi
     if volume_mounted; then hdiutil detach -quiet "$VOLUME" || hdiutil detach -quiet -force "$VOLUME" || die "Couldn't unmount $VOLUME"; fi
     local app
-    for app in "$HOME/Applications/Altium Designer"*"(Wine).app"; do  # only launchers for this root
-        [ -f "$app/Contents/MacOS/altium-wine-launcher" ] || continue
-        grep -qxF "export ALTIUM_WINE_ROOT=$(printf %q "$WORK_ROOT")" "$app/Contents/MacOS/altium-wine-launcher" || continue
+    for app in "$HOME/Applications/$LAUNCHER_NAME.app" "$HOME/Applications/$LAUNCHER_NAME "*.app; do
+        launcher_matches_root "$app" || continue
         rm -rf "$app" && say "Removed $app"
     done
     rm -rf "$WORK_ROOT" && say "Removed $WORK_ROOT"

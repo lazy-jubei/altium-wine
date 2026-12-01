@@ -52,7 +52,7 @@ enum Step: Int, CaseIterable, Identifiable {
         case .altium:
             return "Follow the Altium installer in its own window."
         case .finish:
-            return "Adding Altium Designer (Wine) to Applications, then opening Altium."
+            return "Adding Altium Designer to Applications, then opening Altium."
         }
     }
 }

@@ -47,7 +47,7 @@ your Mac’s default browser with **Unified Sign In** enabled.
 
 ![Altium Designer setup window on macOS](docs/screenshots/setup-window.png)
 
-The installer sets up Wine and fonts and creates `~/Applications/Altium Designer (Wine).app`. It uses prebuilt Wine modules, so Xcode isn't required. The fonts need `cabextract`, which comes from MacPorts; setup installs MacPorts from its notarized package if it isn't there (one administrator password). On Apple Silicon, Rosetta 2 is required; setup offers to install it.
+The installer sets up Wine and fonts and creates `~/Applications/Altium Designer.app`. It uses prebuilt Wine modules, so Xcode isn't required. The fonts need `cabextract`, which comes from MacPorts; setup installs MacPorts from its notarized package if it isn't there (one administrator password). On Apple Silicon, Rosetta 2 is required; setup offers to install it.
 
 On a Retina display Altium draws at 2× for sharp text. On a standard (1×) display it draws at 1× and a Direct2D patch antialiases the schematic text instead; the display is checked each time Altium starts (`RETINA_MODE` in `config.sh` overrides it).
 

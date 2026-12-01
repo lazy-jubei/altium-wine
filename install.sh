@@ -13,7 +13,7 @@
 #   --build-from-source      compile the patched Wine modules instead of downloading them
 #                            (needs Xcode Command Line Tools + MacPorts, ~15 min)
 #   --root DIR               install location (default ~/AltiumWine, or $ALTIUM_WINE_ROOT)
-#   --no-launcher            don't create ~/Applications/Altium Designer (Wine).app
+#   --no-launcher            skip the Applications shortcut
 #   --yes                    don't ask before starting
 #   --uninstall              remove everything this installed
 #   --terminal               ask in Terminal instead of opening the setup window
@@ -192,7 +192,7 @@ main() {
     echo "                     wine-staging 11.16 (~185 MB, github.com/Gcenx), DXVK-macOS (~4 MB),"
     echo "                     Microsoft fonts via winetricks"
     [ $skip_altium = 0 ] && echo "  Altium installer:  $altium_src"
-    [ $launcher = 1 ] && echo "  Launcher:          ~/Applications/Altium Designer (Wine).app"
+    [ $launcher = 1 ] && echo "  Launcher:          ~/Applications/Altium Designer.app"
     echo
     echo "  Altium doesn't support Wine; this is unofficial. You need your own Altium license."
     echo
@@ -351,7 +351,7 @@ If the installer stops responding, a dialog may be hidden behind it. Mission Con
             else
                 ui_emit finished "Altium is opening. Sign in through the browser when it asks, then quit Altium and open it again. Your sign-in shows up after that restart.
 
-Next time, open Altium Designer (Wine) from Applications."
+Next time, open Altium Designer from Applications."
             fi
         else
             ui_emit finished "Wine is ready. Run setup again with your Altium installer."
@@ -362,7 +362,7 @@ Next time, open Altium Designer (Wine) from Applications."
     say "Done."
     if [ $have_altium = 1 ]; then
         if [ $launcher = 1 ]; then
-            echo "  Start Altium from ~/Applications/Altium Designer (Wine).app (Spotlight finds it),"
+            echo "  Start Altium Designer from Applications (Spotlight finds it),"
             echo "  or in Terminal:  bash \"$aw\" run"
         else
             echo "  Start Altium:  bash \"$aw\" run"
