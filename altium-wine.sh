@@ -1110,14 +1110,15 @@ EOF
     chmod +x "$app/Contents/MacOS/altium-wine-launcher" || die "Couldn't create the Altium launcher."
     /usr/bin/plutil -lint "$app/Contents/Info.plist" >/dev/null || die "The Altium launcher has an invalid Info.plist."
     local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-    if launcher_matches_root "$legacy"; then
-        # Keep the previous shortcut as a backup, outside Applications.
-        local backup
-        mkdir -p "$WORK_ROOT/backups" && backup="$(mktemp -d "$WORK_ROOT/backups/launcher.XXXXXXXX")" \
-            || die "Couldn't create a backup for $legacy."
-        "$lsregister" -u "$legacy" 2>/dev/null || true
-        mv "$legacy" "$backup/" || die "Couldn't move $legacy to $backup."
-    fi
+    # Include backups that v1.5.17 already moved out of Applications.
+    local backup_dir="$WORK_ROOT/backups/launchers.noindex" previous backup
+    for previous in "$legacy" "$WORK_ROOT/backups"/launcher.????????/"$LAUNCHER_NAME"*' (Wine).app'; do
+        launcher_matches_root "$previous" || continue
+        mkdir -p "$backup_dir" && backup="$(mktemp -d "$backup_dir/launcher.XXXXXXXX")" \
+            || die "Couldn't create a backup for $previous."
+        "$lsregister" -u "$previous" 2>/dev/null || true
+        mv "$previous" "$backup/" || die "Couldn't move $previous to $backup."
+    done
     touch "$app"
     "$lsregister" -f "$app" 2>/dev/null || true
     say "Created $app${icon_key:+ (with the Altium icon)}"

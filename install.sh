@@ -336,6 +336,7 @@ If the installer stops responding, a dialog may be hidden behind it. Mission Con
         ui_stage finish "adding Altium to Applications"
         bash "$aw" launcher < "$TTY_IN" || warn "Couldn't create the launcher app."
     fi
+    migrate_setup_window "$root" || warn "Couldn't move the older setup window out of Spotlight search."
 
     # ---- done ---------------------------------------------------------------------------
     if [ "$UI" = app ]; then
@@ -554,11 +555,31 @@ window_possible() {  # a desktop session, and this script is a file the window c
     xcrun --find swiftc >/dev/null 2>&1  # the Command Line Tools build the window
 }
 
+mac_setup_window_path() {
+    printf '%s/tools/installer.noindex/Altium Designer Installer.app\n' "$1"
+}
+
+migrate_setup_window() {
+    local old="$1/tools/Altium Designer Installer.app" app backup
+    [ ! -L "$old" ] && [ -d "$old" ] || return 0
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$old/Contents/Info.plist" 2>/dev/null)" = \
+        io.github.lazy-jubei.altium-wine-installer ] || return 0
+    app="$(mac_setup_window_path "$1")"
+    mkdir -p "${app%/*}" || return 1
+    if [ -e "$app" ] || [ -L "$app" ]; then
+        backup="$(mktemp -d "${app%/*}/previous.XXXXXXXX")" || return 1
+        app="$backup/${old##*/}"
+    fi
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$old" 2>/dev/null || true
+    mv "$old" "$app"
+}
+
 open_window() {  # open_window ROOT HERE [ARGS...]: build the setup window and open it
     local root="$1" here="$2" src app bin log script arg source_hash
     shift 2
     mkdir -p "$root/tools" "$root/downloads"
-    app="$root/tools/Altium Designer Installer.app"
+    migrate_setup_window "$root" || warn "Couldn't move the older setup window out of Spotlight search."
+    app="$(mac_setup_window_path "$root")"
     bin="$app/Contents/MacOS/Altium Designer Installer"
     log="$root/tools/installer-window-build.log"
     if [ -n "$RELEASE_URL" ]; then
@@ -573,9 +594,9 @@ open_window() {  # open_window ROOT HERE [ARGS...]: build the setup window and o
     fi
     [ -f "$src" ] || return 1
     source_hash="$(shasum -a 256 "$src" | awk '{print $1}')"
-    if [ ! -x "$bin" ] || [ "$(cat "$app/Contents/SourceSHA256" 2>/dev/null)" != "$source_hash" ]; then
+    if [ ! -x "$bin" ] || [ "$(cat "$app/Contents/Resources/SourceSHA256" 2>/dev/null)" != "$source_hash" ]; then
         say "Preparing the setup window"
-        rm -rf "$app"; mkdir -p "$app/Contents/MacOS"
+        rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
         cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -594,7 +615,7 @@ PLIST
             warn "The setup window couldn't be built (see $log); using Terminal instead."
             return 1
         fi
-        printf '%s\n' "$source_hash" > "$app/Contents/SourceSHA256"
+        printf '%s\n' "$source_hash" > "$app/Contents/Resources/SourceSHA256"
         codesign --force --sign - "$app" >/dev/null 2>&1 || true
     fi
     # A release's install.sh is copied next to its downloads, so the window doesn't depend on

@@ -115,10 +115,10 @@ Wine normally launches Altium's GUI from an unbundled loader. macOS app-control 
 
 ```bash
 python3 tools/app-control.py "$HOME/AltiumWine/wine-patched/Wine Staging.app" \
-    "$HOME/Applications/Altium Designer Runtime.app"
+    "$HOME/AltiumWine/runtimes.noindex/Altium Designer Runtime.app"
 ```
 
-The utility copies the Altium logo from the default `~/Applications` shortcut into the signed runtime bundle. Use `--icon` when the shortcut is in a different location.
+The utility copies the Altium logo from the default `~/Applications` shortcut into the signed runtime bundle. The `.noindex` folder keeps the optional runtime out of Spotlight. Use `--icon` when the shortcut is in a different location.
 
 Start Altium normally afterward. The GUI has bundle ID `local.altium-wine.runtime.ad26`. The runtime includes the MoltenVK driver manifest needed for PCB graphics; an omitted manifest caused a reproducible DXVK startup exception during testing. Only the `X2.EXE` process is redirected, so browser helpers retain their original identity. Patch `0033` also exposes the containing window for accessibility hits on Wine client areas. Without it, app-control can capture Altium’s main window but reject coordinate clicks. Tested with AD26 menus and a separate Wine fixture. Windows child controls still lack a macOS accessibility bridge, so many control names remain unavailable.
 
