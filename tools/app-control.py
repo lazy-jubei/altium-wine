@@ -16,6 +16,7 @@ import tempfile
 
 
 MARKER = "# altium-wine app-control loader"
+DEFAULT_ICON = Path.home() / "Applications/Altium Designer (Wine).app/Contents/Resources/AppIcon.icns"
 
 
 def atomic_copy(source, target):
@@ -29,6 +30,7 @@ def main():
     parser.add_argument("wine_app", type=Path)
     parser.add_argument("runtime_app", nargs="?", type=Path)
     parser.add_argument("--bundle-id", default="local.altium-wine.runtime.ad26")
+    parser.add_argument("--icon", type=Path, help="Altium's macOS .icns file from the launcher bundle")
     parser.add_argument("--restore", action="store_true")
     args = parser.parse_args()
     wine = args.wine_app.resolve() / "Contents/Resources/wine"
@@ -47,6 +49,9 @@ def main():
     runtime = args.runtime_app.absolute()
     if runtime.suffix != ".app" or runtime.exists():
         parser.error("Choose a new .app directory")
+    if args.icon is not None and (args.icon.suffix != ".icns" or not args.icon.is_file()):
+        parser.error("--icon must point to an existing .icns file")
+    icon = args.icon or DEFAULT_ICON
     if not (wine / "lib/libMoltenVK.dylib").is_file():
         parser.error("Wine's libMoltenVK.dylib is missing")
     if original.exists():
@@ -66,12 +71,17 @@ def main():
         icd.mkdir(parents=True)
         shutil.copy2(original, binary / "wine")
         (binary / "ntdll.so").symlink_to(wine / "lib/wine/x86_64-unix/ntdll.so")
+        plist = dict(CFBundleIdentifier=args.bundle_id,
+                     CFBundleName="Altium Designer", CFBundleDisplayName="Altium Designer",
+                     CFBundleExecutable="wine", CFBundlePackageType="APPL",
+                     CFBundleVersion="1", NSPrincipalClass="WineApplication",
+                     LSMinimumSystemVersion="10.15")
+        if icon.is_file():
+            icon_name = "AppIcon.icns"
+            shutil.copyfile(icon, contents / "Resources" / icon_name)
+            plist["CFBundleIconFile"] = icon_name
         with (contents / "Info.plist").open("wb") as stream:
-            plistlib.dump(dict(CFBundleIdentifier=args.bundle_id,
-                              CFBundleName="Altium Designer", CFBundleDisplayName="Altium Designer",
-                              CFBundleExecutable="wine", CFBundlePackageType="APPL",
-                              CFBundleVersion="1", NSPrincipalClass="WineApplication",
-                              LSMinimumSystemVersion="10.15"), stream)
+            plistlib.dump(plist, stream)
         # Bundling changes Vulkan's driver search path. Keep DXVK/MoltenVK working.
         (icd / "MoltenVK_icd.json").write_text(json.dumps({
             "file_format_version": "1.0.0", "ICD": {
