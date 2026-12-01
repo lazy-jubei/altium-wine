@@ -255,14 +255,38 @@ ensure_patched_wine() {  # build (or fetch) the patched bundle if USE_PATCHED_WI
         || die "build-patched-wine.sh failed; see logs/LATEST-summary.txt"
 }
 
-# Only processes in this prefix count. A Wine server keeps the prefix directory open.
+prefix_server_running() {
+    # A Wine server keeps its prefix directory open.
+    /usr/sbin/lsof -a -u "$UID" -c wineserver -t "$PREFIX" >/dev/null 2>&1
+}
+
+prefix_tasks() {
+    WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE" tasklist /fo csv /nh </dev/null 2>/dev/null
+}
+
+# Only processes in this prefix count.
 altium_running() (
-    lsof -a -u "$UID" -c wineserver -t "$PREFIX" >/dev/null 2>&1 || return 1
+    prefix_server_running || return 1
     local tasks
     # Keep setup from replacing a running runtime if it can't be queried.
-    select_wine && tasks="$(WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE" tasklist /fo csv /nh < /dev/null)" || return 0
+    select_wine && tasks="$(prefix_tasks)" || return 0
     printf '%s\n' "$tasks" | grep -qiE '^"(x2|dxp|installer|altiumdesigner[^"]*setup[^"]*)\.exe",'
 )
+
+stop_idle_editor_prefix() {
+    prefix_server_running || return 0
+    local tasks
+    tasks="$(prefix_tasks)" || return 0
+    [ -n "$tasks" ] || return 0
+    # Leave the prefix running when it contains another editor, an installer,
+    # or an independently opened tool such as regedit.
+    local background='^"(services|winedevice|svchost|plugplay|rpcss|explorer|conhost|start|tasklist|microsoftedgeupdate|altiumms|altium-ui-ready|cefsharp\.browsersubprocess|msedgewebview2|winedbg)\.exe",'
+    if printf '%s\n' "$tasks" | grep -qiEv "$background"; then
+        return 0
+    fi
+    say "Stopping leftover Wine services in the Altium prefix"
+    WINEPREFIX="$PREFIX" "$WINESERVER" -k 2>/dev/null || true
+}
 
 # ---- prefix ----------------------------------------------------------------
 write_base_reg() {
@@ -554,11 +578,13 @@ snapshot_state() {
         find "$PREFIX/drive_c" -maxdepth 5 -iname 'X2.EXE' 2>/dev/null
         echo "== ProgramData/Altium"
         ls -la "$PREFIX/drive_c/ProgramData/Altium" 2>/dev/null || echo "(missing)"
-        local key
-        for key in 'HKLM\Software\Altium' 'HKLM\Software\WOW6432Node\Altium' 'HKCU\Software\Altium'; do
-            echo "== reg query $key"
-            WINEDEBUG=-all "$WINE" reg query "$key" /s 2>&1 | head -150
-        done
+        if [ "${1:-}" != altium ]; then
+            local key
+            for key in 'HKLM\Software\Altium' 'HKLM\Software\WOW6432Node\Altium' 'HKCU\Software\Altium'; do
+                echo "== reg query $key"
+                WINEDEBUG=-all "$WINE" reg query "$key" /s 2>&1 | head -150
+            done
+        fi
     } > "$out" 2>&1
 }
 
@@ -574,6 +600,7 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
     shift 2
     local exe_name
     exe_name="$(basename "$1")"
+    exe_name="${exe_name##*\\}"
     local log="$LOG_DIR/$TS-$label.log"
     local marker="$WORK_ROOT/.marker-$TS"
     touch "$marker"
@@ -589,6 +616,7 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
 
     INTERRUPTED=0
     trap 'INTERRUPTED=1' INT
+    [ "$label" != altium ] || trap 'INTERRUPTED=1' TERM
     (
         cd "$workdir" || exit 1
         if [ -n "${metal_init:-}" ]; then
@@ -596,7 +624,14 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
         fi
         exec "$WINE" "$@"
     ) >> "$log" 2>&1 &
-    local pid=$!
+    local pid=$! watchdog_pid=""
+    case "$label:$exe_name" in
+        altium:[xX]2.[eE][xX][eE])
+            if [ "${KILL_WEBVIEW2:-1}" = 1 ]; then
+                webview2_watchdog &
+                watchdog_pid=$!
+            fi ;;
+    esac
     local n=0
     while kill -0 "$pid" 2>/dev/null; do
         sleep 2
@@ -608,6 +643,10 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
             printf '   ... %ss elapsed, log %s%s\n' "$n" "$(du -h "$log" | cut -f1 | tr -d ' ')" "${last:+, last error: $last}"
         fi
     done
+    if [ -n "$watchdog_pid" ]; then
+        kill "$watchdog_pid" 2>/dev/null
+        wait "$watchdog_pid" 2>/dev/null
+    fi
     local rc=0
     if [ "$INTERRUPTED" != "1" ]; then
         wait "$pid"; rc=$?
@@ -620,26 +659,29 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
                 sleep 1; t=$((t + 1))
             done
         else
-            say "Process exited with code $rc; waiting up to 15 min for child processes (Ctrl+C to stop)"
-            "$WINESERVER" -w &
-            local wpid=$!
-            while kill -0 "$wpid" 2>/dev/null && [ $t -lt 900 ] && [ "$INTERRUPTED" != "1" ]; do
-                sleep 1; t=$((t + 1))
-            done
-            kill "$wpid" 2>/dev/null
+            say "Altium exited with code $rc"
+            stop_idle_editor_prefix
         fi
     fi
     if [ "$INTERRUPTED" = "1" ]; then
         [ $rc -eq 0 ] && rc=130
-        warn "Interrupted. Killing Wine processes in the prefix."
-        "$WINESERVER" -k 2>/dev/null
-        wait "$pid" 2>/dev/null
+        if [ "$label" = altium ]; then
+            warn "Interrupted. Stopping this Altium process."
+            kill -TERM "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            stop_idle_editor_prefix
+        else
+            warn "Interrupted. Killing Wine processes in the prefix."
+            "$WINESERVER" -k 2>/dev/null
+            wait "$pid" 2>/dev/null
+        fi
     fi
     trap - INT
+    [ "$label" != altium ] || trap - TERM
     # The online installer can record its sign-in token in its own log.
     if [ "$label" != online-installer ]; then
         collect_app_logs "$marker"
-        snapshot_state
+        snapshot_state "$label"
     fi
     summarize "$log" "$label" "$rc" "$start"
     rm -f "$marker"
@@ -756,6 +798,21 @@ configure_ad26_browser() {
 }
 
 cmd_run() {
+    local status=0
+    /usr/bin/lockf -s -t 4 9 || status=$?
+    case "$status" in
+        # Keep the lock in the launcher script. Wine services may outlive it.
+        0) run_editor "$@" 9>&- ;;
+        75) say "Altium Designer is already running or closing in this installation." ;;
+        *) die "Couldn't lock the Altium launch in $WORK_ROOT (exit $status)." ;;
+    esac
+} 9>>"$WORK_ROOT/.altium-run.lock"
+
+run_editor() {
+    if altium_running; then
+        say "Altium Designer or its installer is already running in this prefix."
+        return 0
+    fi
     ensure_setup
     local exe wine_exe metal_init="" relative_exe
     exe="$(find_altium_exe)"
@@ -794,9 +851,8 @@ cmd_run() {
     configure_ram_mappings
     export ALTIUM_CTRL_SHIFT_WHEEL="${AD_CTRL_SHIFT_WHEEL:-${ALTIUM_CTRL_SHIFT_WHEEL:-1}}"
     wine_env "$WINEDEBUG_RUN"
+    stop_idle_editor_prefix
     apply_display_scale
-    # Only Altium 18+ (X2.EXE) has the WebView2 browser the watchdog ends.
-    case "$exe" in *X2.EXE|*x2.exe) [ "${KILL_WEBVIEW2:-1}" = "1" ] && webview2_watchdog & ;; esac
     # Match the sRGB GDI surfaces on both versions, including AD26's UI around its GPU canvas.
     case "$exe" in
         *X2.EXE|*x2.exe)
@@ -1031,17 +1087,14 @@ EOF
         echo "# Generated by altium-wine.sh launcher on $(date)."
         printf 'export ALTIUM_WINE_ROOT=%q\n' "$WORK_ROOT"
         printf 'KIT=%q\n' "$kit"
-        printf 'EXE=%q\n' "$exe_name"
         cat <<'EOF'
-if pgrep -f "$ALTIUM_WINE_ROOT/wine" >/dev/null 2>&1 && pgrep -f "$EXE" >/dev/null 2>&1; then
-    osascript -e 'display notification "Altium Designer is already running." with title "Altium Designer (Wine)"'
-    exit 0
-fi
 if [ ! -f "$KIT/altium-wine.sh" ]; then
     osascript -e "display alert \"Altium Designer (Wine)\" message \"The kit is missing: $KIT\""
     exit 1
 fi
-exec /bin/bash "$KIT/altium-wine.sh" run </dev/null >/dev/null 2>&1
+# The shortcut has no windows. Let Launch Services retire it immediately
+# while the detached script manages the editor and its Wine session.
+/usr/bin/nohup /bin/bash "$KIT/altium-wine.sh" run "$@" </dev/null >/dev/null 2>&1 &
 EOF
     } > "$app/Contents/MacOS/altium-wine-launcher"
     chmod +x "$app/Contents/MacOS/altium-wine-launcher"
