@@ -83,6 +83,8 @@ driver and Win32u are built together so Win32u can report the opaque paint.
 Graphics by marking the bitmap produced by `DrawIconEx` as premultiplied.
 `0058` keeps the most recently retired Metal canvas above earlier fallback
 canvases when several switches occur before the replacement paints.
+`0060` preserves client-drawn title bars when maximized on macOS and clips
+the non-client resize border.
 `wow64cpu.dll` and `user32.dll` are transformed from the checksum-pinned stock
 bundle by two Python patchers in `patches/`. The server is compiled from source. No other stock modules are
 distributed in this repository's module archive.

@@ -1,0 +1,54 @@
+From: Altium-on-Wine kit
+Subject: winemac: preserve maximized client-drawn captions
+
+Maximized windows that draw their own caption can preserve WS_CAPTION and
+keep a narrow non-client resize border. Treat their client rectangle as
+visible so the resize border stays offscreen and title-bar controls stay
+inside the host surface. In the Mac driver, keep the native caption off
+when using that client rectangle.
+
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -51,6 +51,18 @@
+     RECT client;    /* client area, excluding non-client frame */
+     RECT visible;   /* area currently visible on the host screen, backed with a surface */
+ };
++
++/* A maximized window can keep WS_CAPTION while drawing its caption in the client area. */
++static inline BOOL has_maximized_client_caption( UINT style, const struct window_rects *rects )
++{
++    LONG top_inset = rects->client.top - rects->window.top;
++    UINT caption_style = WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE;
++
++    return (style & (caption_style | WS_CHILD)) == caption_style &&
++           rects->client.left < rects->client.right && rects->client.top < rects->client.bottom &&
++           top_inset >= 0 && top_inset <= rects->client.left - rects->window.left &&
++           top_inset <= rects->window.right - rects->client.right;
++}
+ 
+ static inline const char *debugstr_window_rects( const struct window_rects *rects )
+ {
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2120,6 +2120,7 @@
+ 
+     if (get_present_rect( hwnd, &rect, get_thread_dpi() )) return rect;
+     if (IsRectEmpty( &rects->window ) || EqualRect( &rects->window, &rects->client ) || shaped || !decorated_mode) return rects->window;
++    if (has_maximized_client_caption( style, rects )) return rects->client;
+     if (!user_driver->pGetWindowStyleMasks( hwnd, style, ex_style, &style_mask, &ex_style_mask )) return rects->window;
+     if (!adjust_window_rect( &rect, style & style_mask, FALSE, ex_style & ex_style_mask, round_dpi( dpi ) )) return rects->window;
+ 
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -275,7 +275,10 @@
+ {
+     struct macdrv_window_features wf = {0};
+ 
+-    if (!EqualRect(&data->rects.window, &data->rects.visible))
++    BOOL maximized_client_caption = EqualRect(&data->rects.client, &data->rects.visible) &&
++                                    has_maximized_client_caption(style, &data->rects);
++
++    if (!EqualRect(&data->rects.window, &data->rects.visible) && !maximized_client_caption)
+         wf = get_window_features_for_style(style, ex_style, data->shaped);
+     if ((ex_style & WS_EX_NOACTIVATE) || is_altium_hint(data->hwnd)) wf.prevents_app_activation = TRUE;
+     return wf;
