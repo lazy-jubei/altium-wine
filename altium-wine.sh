@@ -196,7 +196,8 @@ resolve_latest_wine() {
 download_wine_version() {  # download_wine_version VERSION -> 0 on success, extracts into $WINE_ROOT
     local ver="$1"
     local asset="wine-${WINE_FLAVOR}-${ver}-osx64.tar.xz"
-    local url="$GCENX_REPO/releases/download/${ver}/${asset}"
+    # Preserve the local cache name and pinned checksums after the upstream rename.
+    local url="$GCENX_REPO/releases/download/${ver}/${asset%-osx64.tar.xz}-macos-x64.tar.xz"
     local tarball="$DL_DIR/$asset"
 
     if [ ! -s "$tarball" ]; then
