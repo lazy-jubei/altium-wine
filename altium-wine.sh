@@ -1104,7 +1104,29 @@ if [ ! -f "$KIT/altium-wine.sh" ]; then
 fi
 # The shortcut has no windows. Let Launch Services retire it immediately
 # while the detached script manages the editor and its Wine session.
-/usr/bin/nohup /bin/bash "$KIT/altium-wine.sh" run "$@" </dev/null >/dev/null 2>&1 &
+log_dir="$HOME/Library/Logs/AltiumWine"
+if ! mkdir -p "$log_dir"; then
+    /usr/bin/osascript -e 'display alert "Altium Designer" message "Could not create the launcher log folder."'
+    exit 1
+fi
+umask 077
+log="$(mktemp "$log_dir/launcher.XXXXXXXX")" || exit 1
+/usr/bin/nohup /bin/bash -c '
+    kit=$1
+    log=$2
+    shift 2
+    /bin/bash "$kit/altium-wine.sh" run "$@"
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        /usr/bin/osascript -e "on run argv" \
+            -e "display alert \"Altium Designer could not start\" message (\"Open this log for details:\" & return & item 1 of argv)" \
+            -e "end run" "$log"
+    else
+        # The kit writes its own per-session logs after initialization.
+        rm -f -- "$log"
+    fi
+    exit "$status"
+' altium-launch "$KIT" "$log" "$@" </dev/null >>"$log" 2>&1 &
 EOF
     } > "$app/Contents/MacOS/altium-wine-launcher"
     chmod +x "$app/Contents/MacOS/altium-wine-launcher" || die "Couldn't create the Altium launcher."
