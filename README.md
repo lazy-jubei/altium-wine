@@ -67,6 +67,12 @@ For faster AD17 3D panning, disable **Use Ordered Blending in 3D** in **Preferen
 
 Wine and Altium live in `~/AltiumWine`. Re-run `install.sh` and choose **Update**.
 
+To uninstall, re-run `install.sh` and choose **Uninstall…** (or `bash install.sh --uninstall`).
+It finds the installation from the Altium app in Applications, lists what it removes, closes
+Altium, and moves the installation folder, its disk image and the Applications shortcut to the
+Trash, so you can restore them until you empty it. Designs saved inside Altium's Windows drive
+are listed first so you can copy them out. Rosetta 2 and MacPorts stay installed.
+
 [Setup and sign-in guide](docs/setup.md) · [Patch details and troubleshooting](docs/technical-notes.md)
 
 ## Optional Metal renderer for Altium 26
