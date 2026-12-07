@@ -43,7 +43,7 @@ The test release must be built with `--url http://127.0.0.1:8765`.
 | `wine <prog>` | Runs a program in the prefix, e.g. `wine winecfg` or `wine regedit` |
 | `launcher [DIR]` | Creates `Altium Designer.app` (default in `~/Applications`) |
 | `reset` | Deletes the prefix and keeps the downloaded Wine |
-| `uninstall` | Deletes the whole install folder (Wine, prefix, Altium, projects stored in the prefix) and the launcher, after you type `delete` |
+| `uninstall` | Moves the whole install folder (Wine, prefix, Altium, projects stored in the prefix) and the launcher to the Trash, after listing them and asking. It refuses while Altium's disk image is in use. Same as `install.sh --uninstall` |
 
 Logs land in `logs/`. `LATEST-summary.txt` is the short version.
 

@@ -15,7 +15,7 @@
 #   wine ARGS...  run any command in the Altium prefix, e.g.  wine winecfg   or   wine regedit
 #   launcher [DIR] create "Altium Designer.app" in DIR (default ~/Applications)
 #   reset         delete the Wine prefix (keeps the downloaded Wine)
-#   uninstall     delete everything under WORK_ROOT (Wine, prefix, Altium, downloads) and the launcher
+#   uninstall     move WORK_ROOT (Wine, prefix, Altium, downloads) and the launcher to the Trash
 #   help
 #
 # Every command writes logs to ./logs; logs/LATEST-summary.txt is the short version.
@@ -1147,33 +1147,11 @@ EOF
     say "Created $app${icon_key:+ (with the Altium icon)}"
 }
 
-cmd_uninstall() {
-    local yes=0
-    [ "${1:-}" = "--yes" ] && yes=1
-    # Only delete a directory that is recognizably ours.
-    case "$WORK_ROOT" in ""|/|"$HOME"|"$HOME/") die "Refusing to delete WORK_ROOT=$WORK_ROOT" ;; esac
-    [ -d "$WORK_ROOT/prefix" ] || [ -d "$IMAGE" ] || [ -d "$WORK_ROOT/wine" ] || [ -d "$WORK_ROOT/wine-patched" ] \
-        || die "$WORK_ROOT doesn't look like an Altium-on-Wine install (no prefix/ or wine/); not deleting it."
-    warn "This deletes $WORK_ROOT ($(du -sh "$WORK_ROOT" 2>/dev/null | cut -f1)): Wine, the Altium install and"
-    warn "everything stored inside the Windows prefix, including projects under"
-    warn "  $PREFIX/drive_c/users/Public/Documents/Altium"
-    warn "Push or copy any work you want to keep first. Your Altium offline installer download is not touched."
-    if [ $yes != 1 ]; then
-        local reply
-        printf 'Type "delete" to continue: '
-        read -r reply || reply=""
-        [ "$reply" = "delete" ] || { say "Cancelled."; return 1; }
-    fi
-    altium_running && die "Altium is running. Close it first."
-    if select_wine; then WINEPREFIX="$PREFIX" "$WINESERVER" -k 2>/dev/null; sleep 1; fi
-    if volume_mounted; then hdiutil detach -quiet "$VOLUME" || hdiutil detach -quiet -force "$VOLUME" || die "Couldn't unmount $VOLUME"; fi
-    local app
-    for app in "$HOME/Applications/$LAUNCHER_NAME.app" "$HOME/Applications/$LAUNCHER_NAME "*.app; do
-        launcher_matches_root "$app" || continue
-        rm -rf "$app" && say "Removed $app"
-    done
-    rm -rf "$WORK_ROOT" && say "Removed $WORK_ROOT"
-    case "$KIT_DIR" in "$WORK_ROOT"/*) ;; *) say "The kit itself is still at $KIT_DIR" ;; esac
+cmd_uninstall() {  # the kit's install.sh closes Altium and moves the installation to the Trash
+    local args=(--uninstall --root "$WORK_ROOT")
+    [ "${1:-}" = "--yes" ] && args+=(--yes)
+    [ -f "$KIT_DIR/install.sh" ] || die "This kit has no install.sh; download the latest one and run: bash install.sh --uninstall"
+    exec bash "$KIT_DIR/install.sh" "${args[@]}"
 }
 
 usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }

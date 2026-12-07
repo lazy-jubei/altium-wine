@@ -59,13 +59,13 @@ enum Step: Int, CaseIterable, Identifiable {
 
 enum Page: Equatable {
     case working
-    case welcome(installed: Bool, hasPrefix: Bool, current: String, target: String)
+    case welcome(installed: Bool, hasPrefix: Bool, current: String, target: String, removable: Bool)
     case message(title: String, text: String, button: String)
     // The script is watching for something to happen; no answer is needed.
     case waiting(title: String, text: String)
     case choose(text: String)
     case failed(stage: String)
-    case finished(text: String)
+    case finished(title: String, text: String)
 }
 
 struct LogLine: Identifiable {
@@ -94,6 +94,7 @@ final class Installer: ObservableObject {
     private var nextLine = 0
     private var failedStage: String?
     private var finishedText: String?
+    private var finishedTitle: String?
 
     init(script: URL?, root: String?, arguments: [String]) {
         self.script = script
@@ -123,6 +124,7 @@ final class Installer: ObservableObject {
         status = ""
         failedStage = nil
         finishedText = nil
+        finishedTitle = nil
         var inFDs: [Int32] = [0, 0]
         var outFDs: [Int32] = [0, 0]
         guard pipe(&inFDs) == 0, pipe(&outFDs) == 0 else { return }
@@ -221,7 +223,8 @@ final class Installer: ObservableObject {
         case "notify":
             status = at(1)
         case "welcome":
-            page = .welcome(installed: at(1) == "1", hasPrefix: at(2) == "1", current: at(3), target: at(4))
+            page = .welcome(installed: at(1) == "1", hasPrefix: at(2) == "1", current: at(3), target: at(4),
+                            removable: at(5) == "1")
         case "message":
             page = .message(title: at(2), text: at(3), button: at(1))
         case "wait":
@@ -235,6 +238,7 @@ final class Installer: ObservableObject {
             failedStage = at(1)
         case "finished":
             finishedText = at(1)
+            finishedTitle = at(2).isEmpty ? nil : at(2)
         default:
             append(line)
         }
@@ -271,7 +275,7 @@ final class Installer: ObservableObject {
         if input >= 0 { close(input); input = -1 }
         if code == 0 {
             step = .finish
-            page = .finished(text: finishedText ?? "Setup is done.")
+            page = .finished(title: finishedTitle ?? "Setup is done", text: finishedText ?? "Setup is done.")
         } else if code != 130 && code != 143 {
             page = .failed(stage: failedStage ?? stage)
             showTerminal = true
@@ -462,7 +466,7 @@ struct PageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             switch installer.page {
-            case let .welcome(installed, _, current, target):
+            case let .welcome(installed, _, current, target, _):
                 heading("Welcome")
                 let build = target == "dev" ? "the development build" : target
                 if installed {
@@ -525,8 +529,8 @@ struct PageView: View {
                     .font(.title2.bold())
                     .foregroundStyle(.red)
                 paragraph("Setup stopped while \(stage). Details are in the terminal below.\n\nFix the problem, then click Try Again.")
-            case let .finished(text):
-                Label("Setup is done", systemImage: "checkmark.seal.fill")
+            case let .finished(title, text):
+                Label(title, systemImage: "checkmark.seal.fill")
                     .font(.title2.bold())
                     .foregroundStyle(.green)
                 paragraph(text)
@@ -612,7 +616,10 @@ struct BottomBar: View {
             switch installer.page {
             case .working, .waiting, .finished:
                 EmptyView()
-            case let .welcome(installed, hasPrefix, _, _):
+            case let .welcome(installed, hasPrefix, _, _, removable):
+                if removable {
+                    Button("Uninstall…") { installer.reply("uninstall") }
+                }
                 if installed {
                     Button("Clean Install") { cleanInstall(hasPrefix: hasPrefix) }
                     primary("Update") { installer.reply("update") }

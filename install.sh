@@ -15,7 +15,8 @@
 #   --root DIR               install location (default ~/AltiumWine, or $ALTIUM_WINE_ROOT)
 #   --no-launcher            skip the Applications shortcut
 #   --yes                    don't ask before starting
-#   --uninstall              remove everything this installed
+#   --uninstall              move everything this installed to the Trash (asks first;
+#                            finds the installation from the Altium app in Applications)
 #   --terminal               ask in Terminal instead of opening the setup window
 #
 # The macOS kit installs into its own directory and may install system prerequisites.
@@ -80,11 +81,22 @@ main() {
             root="$(sed -n 's/^WORK_ROOT=//p' "$here/config.local.sh" | tail -n 1)"
         fi
     fi
+    local root_given=0 found_root
+    [ -z "$root" ] || root_given=1
     [ -n "$root" ] || root="$HOME/AltiumWine"
     case "$root" in /*) ;; *) root="$PWD/$root" ;; esac
     root="${root%/}"
     if [ -d "$root" ]; then root="$(cd "$root" && pwd -P)" || die "Can't resolve the install location."; fi
     [ -n "$root" ] && [ "$root" != / ] || die "Choose an installation folder."
+    # Without --root, an installation elsewhere is found from the Altium app in Applications,
+    # so Update and Uninstall reach it.
+    if [ $root_given = 0 ] && ! looks_installed "$root"; then
+        found_root="$(find_installed_root)"
+        if [ -n "$found_root" ]; then
+            root="$found_root"
+            say "Found the existing installation in $root"
+        fi
+    fi
     if [ -n "$RELEASE_URL" ]; then
         kit="$root/kit"
     else
@@ -108,8 +120,7 @@ main() {
     fi
 
     if [ $uninstall = 1 ]; then
-        [ -f "$kit/altium-wine.sh" ] || die "No kit at $kit; nothing to uninstall there."
-        ALTIUM_WINE_ROOT="$root" bash "$kit/altium-wine.sh" uninstall < "$TTY_IN"
+        uninstall_mac "$root" "$yes"
         return $?
     fi
 
@@ -144,11 +155,19 @@ main() {
     if [ "$UI" = app ]; then
         local choice installed_version=""
         if [ $installed = 1 ]; then installed_version="$(installed_kit_version "$root")"; fi
-        ui_emit welcome "$installed" "$has_prefix" "$installed_version" "$KIT_VERSION"
+        local removable=0
+        if looks_installed "$root"; then removable=1; fi
+        ui_emit welcome "$installed" "$has_prefix" "$installed_version" "$KIT_VERSION" "$removable"
         choice="$(ui_read)" || exit $?
         case "$choice" in
             update) [ $installed = 1 ] || die "No existing installation was found." ;;
             clean) clean=1; have_altium=0; x2="" ;;
+            uninstall)
+                [ $removable = 1 ] || die "No existing installation was found."
+                uninstall_mac "$root" 0 || exit $?
+                ui_emit finished "Altium Designer was uninstalled. Everything removed is in the Trash until you empty it." "Uninstalled"
+                return 0
+                ;;
             *) die "Unknown setup choice." ;;
         esac
     fi
@@ -632,6 +651,161 @@ PLIST
     # LaunchServices doesn't preserve the Terminal's working directory for relative --root paths.
     open_args+=(--arg --root --arg "$root")
     open "$app" --args "${open_args[@]}"
+}
+
+# ---- uninstall (macOS) ----------------------------------------------------------------------
+# Everything this kit installs lives in the installation folder, except the Altium apps in
+# Applications and the launcher logs. Uninstalling moves those to the Trash, so they can be
+# restored until the Trash is emptied. Rosetta 2 and MacPorts stay: other apps may use them.
+# This lives in install.sh, not the kit, so the latest release can remove any earlier kit.
+
+looks_installed() {  # looks_installed ROOT: something this kit installed is there
+    [ -d "$1/kit" ] || [ -d "$1/altium-wine.sparsebundle" ] || [ -d "$1/prefix/drive_c" ] ||
+        [ -d "$1/wine" ] || [ -d "$1/wine-patched" ]
+}
+
+launcher_root() {  # launcher_root APP: the installation folder an Altium launcher app opens
+    local script="$1/Contents/MacOS/altium-wine-launcher" value
+    [ ! -L "$1" ] && [ -f "$script" ] || return 1
+    value="$(sed -n 's/^export ALTIUM_WINE_ROOT=//p' "$script" | head -n 1)"
+    # Install paths have no spaces or quotes, so printf %q wrote them unchanged.
+    case "$value" in /*) ;; *) return 1 ;; esac
+    case "$value" in *[\\\'\"\$\`]*) return 1 ;; esac
+    [ -d "$value" ] || return 1
+    (cd "$value" && pwd -P)
+}
+
+altium_launchers() {  # the Altium launcher apps in the Applications folders
+    local app
+    for app in "$HOME/Applications/Altium Designer"*.app "/Applications/Altium Designer"*.app; do
+        [ -d "$app" ] && launcher_root "$app" >/dev/null && printf '%s\n' "$app"
+    done
+    return 0
+}
+
+find_installed_root() {  # the installation an Altium launcher app opens, if any
+    local app r
+    while IFS= read -r app; do
+        [ -n "$app" ] || continue
+        r="$(launcher_root "$app")" || continue
+        if looks_installed "$r"; then printf '%s\n' "$r"; return 0; fi
+    done <<EOF
+$(altium_launchers)
+EOF
+    return 0
+}
+
+uninstall_items() {  # uninstall_items ROOT: what uninstalling ROOT moves to the Trash
+    local root="$1" app r other=0
+    while IFS= read -r app; do
+        [ -n "$app" ] || continue
+        r="$(launcher_root "$app")" || continue
+        if [ "$r" = "$root" ]; then printf '%s\n' "$app"; else other=1; fi
+    done <<EOF
+$(altium_launchers)
+EOF
+    printf '%s\n' "$root"
+    # Every installation's launcher writes its logs here; keep them while another one remains.
+    if [ $other = 0 ] && [ -d "$HOME/Library/Logs/AltiumWine" ]; then
+        printf '%s\n' "$HOME/Library/Logs/AltiumWine"
+    fi
+}
+
+prefix_projects() {  # prefix_projects PREFIX: folders inside Altium's Windows drive with designs
+    local dir
+    for dir in "$1/drive_c/users/Public/Documents/Altium" "$1/drive_c/users/${USER:-}/Documents"; do
+        # Wine links some user folders to the Mac's own; those stay where they are.
+        [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+        if [ -n "$(find "$dir" -type f \( -iname '*.PrjPcb' -o -iname '*.PcbDoc' -o -iname '*.SchDoc' \
+                -o -iname '*.PrjGrp' -o -iname '*.PcbLib' -o -iname '*.SchLib' \) -print 2>/dev/null | head -n 1)" ]; then
+            printf '%s\n' "$dir"
+        fi
+    done
+    return 0
+}
+
+trash_item() {  # trash_item PATH: move PATH to the Trash
+    # ALTIUM_TRASH_COMMAND: for tests only, a stand-in for macOS's trash command.
+    local command="${ALTIUM_TRASH_COMMAND:-/usr/bin/trash}"
+    if [ -x "$command" ]; then
+        "$command" "$1" >/dev/null 2>&1
+        [ ! -e "$1" ] && [ ! -L "$1" ] && return 0
+        [ -n "${ALTIUM_TRASH_COMMAND:-}" ] && return 1
+    fi
+    # macOS before 15 has no trash command; Finder can do it (macOS may ask to allow that once).
+    osascript -e 'on run argv' \
+        -e 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)' \
+        -e 'end run' "$1" >/dev/null 2>&1
+    [ ! -e "$1" ] && [ ! -L "$1" ]
+}
+
+uninstall_mac() {  # uninstall_mac ROOT YES: close Altium, eject its disk image, move it all to the Trash
+    local root="$1" yes="$2" prefix="" items projects="" size note item failed=""
+    case "$root" in ""|/|"$HOME"|"$HOME/") die "Refusing to uninstall $root." ;; esac
+    looks_installed "$root" || die "No Altium Wine installation in $root; nothing to uninstall."
+    ui_stage finish "checking what to remove"
+    if [ -d "$root/altium-wine.sparsebundle" ] || [ -d "$root/prefix/drive_c" ]; then
+        prefix="$(prefix_dir "$root")" || prefix=""
+    fi
+    [ -z "$prefix" ] || projects="$(prefix_projects "$prefix")"
+    items="$(uninstall_items "$root")"
+    size="$(du -sh "$root" 2>/dev/null | awk '{print $1}')"
+    note="Uninstalling moves these to the Trash, where you can restore them until you empty it:
+
+$items
+
+This removes Wine, Altium Designer, its settings and its Windows drive (${size:-?} in all). Your Altium installer downloads outside this folder, Rosetta 2 and MacPorts are kept."
+    if [ -n "$projects" ]; then
+        note="$note
+
+Designs are saved inside Altium's Windows drive. They go to the Trash with it:
+$projects
+
+To keep them, quit now and copy them somewhere else first."
+    fi
+    note="$note
+
+Altium will be closed; save any open work first."
+    if [ "$UI" = app ]; then
+        ui_message "$note" 'Move to Trash' 'Uninstall Altium Designer?'
+    else
+        echo; echo "$note"; echo
+        if [ "$yes" = 0 ]; then
+            [ "$TTY_IN" = /dev/tty ] || die "No terminal to confirm on; re-run with --yes."
+            ask_yes "Move these to the Trash?" || { say "Cancelled. Nothing was moved."; return 1; }
+        fi
+    fi
+
+    ui_stage finish "closing Altium"
+    [ -z "$prefix" ] || close_container "$prefix"
+    # Never forced: if something still has files open on the image, stop and change nothing.
+    if mount | grep -qF " on $root/volume ("; then
+        hdiutil detach -quiet "$root/volume" ||
+            die "Altium's disk image is in use. Quit Altium and anything using its files, then try again. Nothing was moved."
+    fi
+
+    ui_stage finish "moving Altium Designer to the Trash"
+    local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+    while IFS= read -r item; do
+        [ -n "$item" ] || continue
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        # Forget the apps, so Spotlight and Open With stop offering them.
+        find "$item" -maxdepth 4 -name '*.app' -type d -prune 2>/dev/null | while IFS= read -r app; do
+            "$lsregister" -u "$app" 2>/dev/null || true
+        done
+        say "Moving to the Trash: $item"
+        trash_item "$item" || failed="$failed
+  $item"
+    done <<EOF
+$items
+EOF
+    if [ -n "$failed" ]; then
+        die "These couldn't be moved to the Trash (a network drive has no Trash). Delete them yourself if you no longer need them:$failed"
+    fi
+    if [ -n "${here:-}" ] && [ -f "$here/altium-wine.sh" ]; then
+        case "$here/" in "$root/"*) ;; *) say "The kit you ran this from is still at $here" ;; esac
+    fi
+    say "Altium Designer was uninstalled. Everything removed is in the Trash until you empty it."
 }
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }

@@ -2,7 +2,7 @@
 
 ## Installation location
 
-Nothing is installed system-wide. Wine, the prefix and the downloads all live in `~/AltiumWine`, so deleting that folder undoes everything (or use `install.sh --uninstall`). The exceptions:
+Nothing is installed system-wide. Wine, the prefix and the downloads all live in `~/AltiumWine`, so deleting that folder undoes everything. Re-running the installer and choosing **Uninstall…** (or `install.sh --uninstall`) moves the folder and the launcher to the Trash for you. The exceptions:
 
 - On Apple Silicon, Rosetta 2 if it's missing (asked first).
 - MacPorts, if it isn't installed, then `cabextract` for the fonts and `bison` when building Wine. Installing them needs an administrator password (or passwordless sudo).
