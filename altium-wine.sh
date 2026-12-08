@@ -9,6 +9,7 @@
 #   install [PATH] run an online setup .exe or the offline installer from a folder
 #                  (default: the folder that contains this kit)
 #   run           launch the installed Altium Designer (X2.EXE, or DXP.EXE for 17 and older)
+#   stop          force quit Altium and every Wine process of this installation
 #   routing-guard install|restore   manage the optional Altium 26.12.2 routing fix
 #   hang-dump     backtrace every Wine thread; run this from a 2nd Terminal while something hangs
 #   doctor        write system / Wine / prefix diagnostics to logs/
@@ -261,23 +262,100 @@ prefix_server_running() {
     /usr/sbin/lsof -a -u "$UID" -c wineserver -t "$PREFIX" >/dev/null 2>&1
 }
 
+run_bounded() {  # run_bounded SECONDS CMD [ARGS...]: CMD's status, or 124 once SECONDS pass
+    local limit=$(($1 * 5)) pid t=0
+    shift
+    "$@" &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$t" -ge "$limit" ]; then
+            kill -KILL "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            return 124
+        fi
+        sleep 0.2
+        t=$((t + 1))
+    done
+    wait "$pid"
+}
+
 prefix_tasks() {
-    WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE" tasklist /fo csv /nh </dev/null 2>/dev/null
+    # A Wine whose server was killed can leave tasklist waiting forever.
+    run_bounded 30 env WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE" tasklist /fo csv /nh </dev/null 2>/dev/null
+}
+
+# Every process of this installation's Wine, found without asking Wine: its wineserver,
+# and each process that works inside the prefix and runs this installation's Wine.
+# Wine clients outlive a killed wineserver, frozen, so they have to be found this way.
+prefix_pids() {
+    local prefix root candidates
+    prefix="$(cd "$PREFIX" 2>/dev/null && pwd -P)" || return 0
+    root="$(cd "$WORK_ROOT" 2>/dev/null && pwd -P)" || return 0
+    candidates="$(
+        {
+            /usr/sbin/lsof -a -u "$UID" -c wineserver -t "$PREFIX" 2>/dev/null
+            /usr/sbin/lsof -a -u "$UID" -d cwd -F pn 2>/dev/null | awk -v d="$prefix" '
+                /^p/ { p = substr($0, 2) }
+                /^n/ { n = substr($0, 2); if (n == d || index(n, d "/") == 1) print p }'
+        } | grep -vx "$$" | sort -un | paste -sd, -
+    )"
+    [ -n "$candidates" ] || return 0
+    /usr/sbin/lsof -a -p "$candidates" -d txt -F pn 2>/dev/null | awk -v r="$root/" '
+        /^p/ { p = substr($0, 2) }
+        /^n/ && index(substr($0, 2), r) == 1 && !(p in seen) { seen[p] = 1; print p }'
+}
+
+stop_prefix_processes() {  # stop_prefix_processes [quiet]: end every Wine process of this prefix
+    local pids t=0
+    pids="$(prefix_pids)"
+    [ -n "$pids" ] || return 0
+    [ "${1:-}" = quiet ] || say "Stopping the Wine processes left in the Altium prefix"
+    # A live wineserver ends its clients itself; frozen ones only go with SIGKILL.
+    if prefix_server_running && select_wine; then
+        run_bounded 10 env WINEPREFIX="$PREFIX" "$WINESERVER" -k >/dev/null 2>&1
+        while pids="$(prefix_pids)" && [ -n "$pids" ] && [ "$t" -lt 5 ]; do
+            sleep 1
+            t=$((t + 1))
+        done
+    fi
+    [ -n "$pids" ] || return 0
+    # shellcheck disable=SC2086
+    kill -KILL $pids 2>/dev/null
+    sleep 1
+    pids="$(prefix_pids)"
+    [ -z "$pids" ] || warn "Couldn't stop these Wine processes: $(printf '%s ' $pids)"
 }
 
 # Only processes in this prefix count.
 altium_running() (
-    prefix_server_running || return 1
-    local tasks
-    # Keep setup from replacing a running runtime if it can't be queried.
-    select_wine && tasks="$(prefix_tasks)" || return 0
-    printf '%s\n' "$tasks" | grep -qiE '^"(x2|dxp|installer|altiumdesigner[^"]*setup[^"]*)\.exe",'
+    local tasks pattern='(x2|dxp|installer|altiumdesigner[^"\\]*setup[^"\\]*)\.exe'
+    if ! prefix_server_running; then
+        # Clients of a killed wineserver are frozen, not running.
+        return 1
+    fi
+    if ! select_wine || ! tasks="$(prefix_tasks)"; then
+        # Wine isn't answering. Keep setup from replacing a runtime an editor still uses.
+        local p
+        for p in $(prefix_pids); do
+            ps -o comm= -p "$p" 2>/dev/null
+        done | grep -qiE "(^|\\\\)$pattern\$"
+        return
+    fi
+    printf '%s\n' "$tasks" | grep -qiE "^\"$pattern\","
 )
 
 stop_idle_editor_prefix() {
-    prefix_server_running || return 0
+    if ! prefix_server_running; then
+        # Processes frozen by a killed wineserver would hold Altium's files.
+        stop_prefix_processes
+        return 0
+    fi
     local tasks
-    tasks="$(prefix_tasks)" || return 0
+    if ! select_wine || ! tasks="$(prefix_tasks)"; then
+        warn "Wine in the Altium prefix isn't answering."
+        stop_prefix_processes
+        return 0
+    fi
     [ -n "$tasks" ] || return 0
     # Leave the prefix running when it contains another editor, an installer,
     # or an independently opened tool such as regedit.
@@ -286,7 +364,40 @@ stop_idle_editor_prefix() {
         return 0
     fi
     say "Stopping leftover Wine services in the Altium prefix"
-    WINEPREFIX="$PREFIX" "$WINESERVER" -k 2>/dev/null || true
+    stop_prefix_processes quiet
+}
+
+run_lock_holders() {  # launchers still holding the Altium run lock, other than this one
+    /usr/sbin/lsof -t "$WORK_ROOT/.altium-run.lock" 2>/dev/null | grep -vx "$$"
+}
+
+force_quit_altium() {
+    stop_prefix_processes
+    # A launcher still waiting on the old session finishes once Altium is gone.
+    local holders t=0
+    while holders="$(run_lock_holders)" && [ -n "$holders" ] && [ "$t" -lt 30 ]; do
+        sleep 0.5
+        t=$((t + 1))
+    done
+    if [ -n "$holders" ]; then
+        # shellcheck disable=SC2086
+        kill -KILL $holders 2>/dev/null
+    fi
+}
+
+# From the Altium app only: say why nothing opens, and offer a way out of a frozen session.
+offer_force_quit() {  # offer_force_quit MESSAGE; succeeds once Altium was force quit
+    [ "${ALTIUM_WINE_LAUNCHER:-0}" = 1 ] || return 1
+    local answer
+    answer="$(/usr/bin/osascript \
+        -e 'on run argv' \
+        -e 'display dialog (item 1 of argv) with title "Altium Designer" buttons {"Force Quit and Reopen", "OK"} default button "OK" with icon caution' \
+        -e 'end run' \
+        "$1 If it isn't responding, force quit it and open it again. Unsaved changes will be lost." 2>/dev/null)" ||
+        return 1
+    case "$answer" in *"Force Quit"*) ;; *) return 1 ;; esac
+    say "Force quitting Altium Designer at the user's request"
+    force_quit_altium
 }
 
 # ---- prefix ----------------------------------------------------------------
@@ -629,15 +740,29 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
     case "$label:$exe_name" in
         altium:[xX]2.[eE][xX][eE])
             if [ "${KILL_WEBVIEW2:-1}" = 1 ]; then
-                webview2_watchdog &
+                webview2_watchdog "$pid" &
                 watchdog_pid=$!
             fi ;;
     esac
-    local n=0
+    local n=0 server_seen=0 server_gone=0
     while kill -0 "$pid" 2>/dev/null; do
         sleep 2
         n=$((n + 2))
         [ "$INTERRUPTED" = "1" ] && break
+        # Altium's clients freeze when its wineserver dies (killed in Activity Monitor,
+        # for example), so the editor would never exit. End them all.
+        if [ "$label" = altium ] && [ $((n % 4)) -eq 0 ]; then
+            if prefix_server_running; then
+                server_seen=1
+                server_gone=0
+            elif [ "$server_seen" = 1 ]; then
+                server_gone=$((server_gone + 1))
+                if [ "$server_gone" -ge 2 ]; then
+                    warn "Wine stopped under Altium. Closing the processes it left behind."
+                    stop_prefix_processes quiet
+                fi
+            fi
+        fi
         if [ $((n % 30)) -eq 0 ]; then
             local last
             last="$(tail -n 3000 "$log" 2>/dev/null | grep -E 'err:|Unhandled' | tail -n 1 | normalize | cut -c1-150)"
@@ -661,16 +786,21 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
             done
         else
             say "Altium exited with code $rc"
-            stop_idle_editor_prefix
+            if [ "$rc" -ge 128 ]; then
+                # Killed (Activity Monitor, for example): its helpers have nobody to answer.
+                stop_prefix_processes
+            else
+                stop_idle_editor_prefix
+            fi
         fi
     fi
     if [ "$INTERRUPTED" = "1" ]; then
         [ $rc -eq 0 ] && rc=130
         if [ "$label" = altium ]; then
-            warn "Interrupted. Stopping this Altium process."
+            warn "Interrupted. Stopping Altium and its Wine processes."
             kill -TERM "$pid" 2>/dev/null
+            stop_prefix_processes quiet
             wait "$pid" 2>/dev/null
-            stop_idle_editor_prefix
         else
             warn "Interrupted. Killing Wine processes in the prefix."
             "$WINESERVER" -k 2>/dev/null
@@ -798,21 +928,42 @@ configure_ad26_browser() {
         warn "Couldn't set the browser default. To use CefSharp, turn off System.UseWebView2 in Altium's Advanced Settings."
 }
 
+# Only this script may hold the run lock. Wine services, which can outlive Altium, must
+# not inherit it, or Altium can't open again until they end. bash 3.2 gives background
+# jobs a hidden copy of a descriptor that a redirection on a command closes, so a small
+# helper holds the lock while this script lives, and the script closes its copy with exec.
+hold_run_lock() {
+    local owner=$$
+    (
+        exec </dev/null >/dev/null 2>&1
+        while kill -0 "$owner" 2>/dev/null; do sleep 1; done
+    ) &
+}
+
 cmd_run() {
     local status=0
+    exec 9>>"$WORK_ROOT/.altium-run.lock" || die "Couldn't open the Altium run lock in $WORK_ROOT."
     /usr/bin/lockf -s -t 4 9 || status=$?
+    if [ "$status" = 75 ] &&
+       (exec 9>&-; offer_force_quit "Altium Designer is already running or still closing."); then
+        status=0
+        /usr/bin/lockf -s -t 15 9 || status=$?
+    fi
+    [ "$status" != 0 ] || hold_run_lock
+    exec 9>&-
     case "$status" in
-        # Keep the lock in the launcher script. Wine services may outlive it.
-        0) run_editor "$@" 9>&- ;;
+        0) run_editor "$@" ;;
         75) say "Altium Designer is already running or closing in this installation." ;;
         *) die "Couldn't lock the Altium launch in $WORK_ROOT (exit $status)." ;;
     esac
-} 9>>"$WORK_ROOT/.altium-run.lock"
+}
 
 run_editor() {
     if altium_running; then
-        say "Altium Designer or its installer is already running in this prefix."
-        return 0
+        if ! offer_force_quit "Altium Designer or its installer is already running."; then
+            say "Altium Designer or its installer is already running in this prefix."
+            return 0
+        fi
     fi
     ensure_setup
     local exe wine_exe metal_init="" relative_exe
@@ -912,11 +1063,18 @@ run_editor() {
             windows_args+=("$arg")
         fi
     done
+    local started=$SECONDS rc=0
     if [ "${#windows_args[@]}" -eq 0 ]; then
-        launch_logged altium "$(dirname "$exe")" "$wine_exe"
+        launch_logged altium "$(dirname "$exe")" "$wine_exe" || rc=$?
     else
-        launch_logged altium "$(dirname "$exe")" "$wine_exe" "${windows_args[@]}"
+        launch_logged altium "$(dirname "$exe")" "$wine_exe" "${windows_args[@]}" || rc=$?
     fi
+    # The Altium app says "could not start" when this fails. A kill (Activity Monitor) or
+    # a crash after Altium was up isn't a failed start, and its logs have the details.
+    if [ "$rc" -ge 128 ] || [ $((SECONDS - started)) -ge 60 ]; then
+        return 0
+    fi
+    return "$rc"
 }
 
 # Some Altium WebView2 sessions have a thread that spins under Wine and floods wineserver,
@@ -924,13 +1082,14 @@ run_editor() {
 # without). Wait for the editor to respond and become idle before ending it: a fixed delay
 # can interrupt a large board's startup and cause "Invalid window handle". Blocking the
 # browser from starting causes "File not found". KILL_WEBVIEW2=0 turns this off.
-webview2_watchdog() {
-    local readiness_helper="$WINE_BIN_DIR/altium-ui-ready.exe"
+webview2_watchdog() {  # webview2_watchdog EDITOR_PID
+    local editor_pid="$1" readiness_helper="$WINE_BIN_DIR/altium-ui-ready.exe"
     local ready_polls=0 started=$SECONDS status ui_pids ui_cpu identity editor_identity=""
     [ -x "$readiness_helper" ] || readiness_helper="$TOOLS_DIR/altium-ui-ready.exe"
     [ -x "$readiness_helper" ] || { warn "WebView2 cleanup needs the UI readiness helper; leaving the browser running."; return; }
     sleep 20
-    while :; do
+    # A Wine call after Altium is gone would start the prefix's services again.
+    while kill -0 "$editor_pid" 2>/dev/null; do
         status=0
         identity="$(WINEDEBUG=-all "$WINE" "$readiness_helper" 2>/dev/null)" || status=$?
         identity="${identity%$'\r'}"
@@ -949,7 +1108,7 @@ webview2_watchdog() {
         else
             ready_polls=0
         fi
-        if [ "$ready_polls" -ge 2 ]; then
+        if [ "$ready_polls" -ge 2 ] && kill -0 "$editor_pid" 2>/dev/null; then
             WINEDEBUG=-all "$WINE" "$readiness_helper" --cleanup "$editor_identity"
         fi
         sleep 10
@@ -1012,6 +1171,18 @@ cmd_wine() {
     wine_env "${WINEDEBUG_USER:-err+all}"
     [ $# -gt 0 ] || die "Usage: altium-wine.sh wine <program> [args]   e.g. wine winecfg"
     "$WINE" "$@"
+}
+
+cmd_stop() {
+    if [ -z "$(prefix_pids)" ] && [ -z "$(run_lock_holders)" ]; then
+        say "Altium Designer isn't running."
+        return 0
+    fi
+    force_quit_altium
+    if [ -n "$(prefix_pids)" ]; then
+        die "Some Wine processes of this installation are still running."
+    fi
+    say "Altium Designer and its Wine processes are stopped."
 }
 
 cmd_reset() {
@@ -1097,6 +1268,7 @@ EOF
         echo '#!/bin/bash'
         echo "# Generated by altium-wine.sh launcher on $(date)."
         printf 'export ALTIUM_WINE_ROOT=%q\n' "$WORK_ROOT"
+        echo 'export ALTIUM_WINE_LAUNCHER=1'
         printf 'KIT=%q\n' "$kit"
         cat <<'EOF'
 if [ ! -f "$KIT/altium-wine.sh" ]; then
@@ -1154,7 +1326,7 @@ cmd_uninstall() {  # the kit's install.sh closes Altium and moves the installati
     exec bash "$KIT_DIR/install.sh" "${args[@]}"
 }
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
 main() {
     echo "# altium-wine.sh $*  ($(date); kit: $KIT_DIR)"
@@ -1171,6 +1343,7 @@ main() {
         deps)       cmd_deps "$@" ;;
         install)    cmd_install "$@" ;;
         run)        cmd_run "$@" ;;
+        stop)       cmd_stop ;;
         routing-guard)
             [ "$#" -eq 1 ] || die "Use routing-guard install or routing-guard restore."
             require_wine

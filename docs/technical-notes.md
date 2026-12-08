@@ -38,6 +38,7 @@ The test release must be built with `--url http://127.0.0.1:8765`.
 | `deps [verbs]` | Installs winetricks verbs (default: `WINETRICKS_VERBS`) |
 | `install [DIR]` | Runs `Installer.Exe` from `DIR` (default: the folder that contains `wine-kit`) |
 | `run` | Installs or updates DXVK next to `X2.EXE`, then starts Altium |
+| `stop` | Force quits Altium and every Wine process of this installation, including ones frozen after their `wineserver` was killed |
 | `hang-dump` | Writes backtraces of every Wine thread. Under Rosetta this can crash 32-bit processes in the prefix. |
 | `doctor` | Writes system, Wine and prefix diagnostics |
 | `wine <prog>` | Runs a program in the prefix, e.g. `wine winecfg` or `wine regedit` |
