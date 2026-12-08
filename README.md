@@ -67,6 +67,8 @@ For faster AD17 3D panning, disable **Use Ordered Blending in 3D** in **Preferen
 
 Wine and Altium live in `~/AltiumWine`. Re-run `install.sh` and choose **Update**.
 
+If Altium hangs, quitting it in Activity Monitor is safe. That includes quitting its `wineserver`. The launcher then closes the Wine processes left behind, so Altium opens again right away. If Altium is still running or closing when you open it, the app says so and offers **Force Quit and Reopen**. From Terminal, `bash ~/AltiumWine/kit/altium-wine.sh stop` does the same without reopening it.
+
 To uninstall, re-run `install.sh` and choose **Uninstall…** (or `bash install.sh --uninstall`).
 It finds the installation from the Altium app in Applications, lists what it removes, closes
 Altium, and moves the installation folder, its disk image and the Applications shortcut to the

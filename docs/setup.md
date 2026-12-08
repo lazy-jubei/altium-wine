@@ -44,6 +44,7 @@ From the repository root, which compiles the patched Wine locally:
 bash install.sh                # or step by step:
 bash altium-wine.sh            # setup + fonts + patched Wine + the Altium installer
 bash altium-wine.sh run        # start Altium
+bash altium-wine.sh stop       # force quit Altium and its Wine processes
 bash altium-wine.sh launcher   # create the launcher app
 ```
 
