@@ -113,13 +113,15 @@ WebView2's `VideoCaptureThread` spins forever under Wine and floods `wineserver`
 
 ### Dock icon
 
-Wine runs Altium from a bare `wine` program, so **Keep in Dock** saved an icon that couldn't open Altium. `run` now starts Altium from `runtimes.noindex/Altium Designer.app` in the installation folder. The app's main program is the same script as the launcher in `~/Applications`, and Altium runs from a copy of Wine's loader next to it. macOS treats both as one app: clicking its icon switches to a running Altium, or starts it through the launcher. macOS takes the running program's name and ID from the Info.plist embedded in the loader, so the copy gets its own, padded to the same length and signed ad hoc. The app is rebuilt when Wine, the launcher script or the icon changes. If it can't be built, Altium starts from plain Wine as before.
+Wine runs Altium from a bare `wine` program. The Dock showed that as another app next to the launcher, and **Keep in Dock** saved an icon that couldn't open Altium. Now Altium runs from the launcher app itself. The app's main program is the launcher script, and a copy of Wine's loader next to it runs Altium, so macOS treats both as one app: clicking its icon switches to a running Altium, or starts it.
 
-If `tools/app-control.py` already gave Altium an app, `run` keeps that app and its bundle ID and rebuilds it the same way. Altium always starts from the app's real path, because macOS doesn't match a running app through a symlink.
+The launcher script tells `run` which app was opened (`ALTIUM_WINE_APP`), and Altium runs as that app. Started another way, such as from Terminal, Altium uses the launcher in `~/Applications` or `/Applications` if it belongs to this installation, and otherwise `runtimes.noindex/Altium Designer.app` in the installation folder.
+
+macOS takes the running program's name and ID from the Info.plist embedded in the loader, so the copy gets its own, padded to the same length and signed ad hoc. The app is rebuilt when Wine, the launcher script or the icon changes. If it can't be built, Altium starts from plain Wine as before. Altium always starts from the app's real path, because macOS doesn't match a running app through a symlink. An app made by `tools/app-control.py` is rebuilt the same way and keeps its bundle ID, so a Dock icon that points at it still opens Altium.
 
 ### Native app control
 
-macOS app-control tools can fail to attach to a process that has no bundle identifier. `run` now gives Altium one (see Dock icon). This optional Python 3 utility also covers Altium when it restarts itself, and lets you choose the bundle ID. Close Altium and run:
+macOS app-control tools can fail to attach to a process that has no bundle identifier. `run` now gives Altium the launcher's, `local.altium-wine.launcher.` and a short code (see Dock icon). This optional Python 3 utility also covers Altium when it restarts itself. Close Altium and run:
 
 ```bash
 python3 tools/app-control.py "$HOME/AltiumWine/wine-patched/Wine Staging.app" \
@@ -128,7 +130,7 @@ python3 tools/app-control.py "$HOME/AltiumWine/wine-patched/Wine Staging.app" \
 
 The utility copies the Altium logo from the default `~/Applications` shortcut into the signed runtime bundle. The `.noindex` folder keeps the optional runtime out of Spotlight. Use `--icon` when the shortcut is in a different location.
 
-Start Altium normally afterward. The GUI has bundle ID `local.altium-wine.runtime.ad26`. The runtime includes the MoltenVK driver manifest needed for PCB graphics; an omitted manifest caused a reproducible DXVK startup exception during testing. Only the `X2.EXE` process is redirected, so browser helpers retain their original identity. Patch `0033` also exposes the containing window for accessibility hits on Wine client areas. Without it, app-control can capture Altium’s main window but reject coordinate clicks. Tested with AD26 menus and a separate Wine fixture. Windows child controls still lack a macOS accessibility bridge, so many control names remain unavailable.
+Start Altium normally afterward. Altium has the launcher's bundle ID when there is a launcher app, and `local.altium-wine.runtime.ad26` otherwise or after it restarts itself. The runtime includes the MoltenVK driver manifest needed for PCB graphics; an omitted manifest caused a reproducible DXVK startup exception during testing. Only the `X2.EXE` process is redirected, so browser helpers retain their original identity. Patch `0033` also exposes the containing window for accessibility hits on Wine client areas. Without it, app-control can capture Altium’s main window but reject coordinate clicks. Tested with AD26 menus and a separate Wine fixture. Windows child controls still lack a macOS accessibility bridge, so many control names remain unavailable.
 
 Restore the original loader with `python3 tools/app-control.py "$HOME/AltiumWine/wine-patched/Wine Staging.app" --restore`. Close Altium before changing loaders. Rebuilding Wine replaces this optional integration; rerun the utility with a new runtime app path afterward.
 
