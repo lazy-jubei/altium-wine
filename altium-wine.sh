@@ -372,6 +372,7 @@ run_lock_holders() {  # launchers still holding the Altium run lock, other than 
 }
 
 force_quit_altium() {
+    touch "$WORK_ROOT/.altium-stopped"
     stop_prefix_processes
     # A launcher still waiting on the old session finishes once Altium is gone.
     local holders t=0
@@ -734,6 +735,7 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
         if [ -n "${metal_init:-}" ]; then
             export DYLD_INSERT_LIBRARIES="$metal_init${DYLD_INSERT_LIBRARIES:+:$DYLD_INSERT_LIBRARIES}"
         fi
+        [ "$label" != altium ] || [ -z "$EDITOR_LOADER" ] || exec "$EDITOR_LOADER" "$@"
         exec "$WINE" "$@"
     ) >> "$log" 2>&1 &
     local pid=$! watchdog_pid=""
@@ -1063,6 +1065,8 @@ run_editor() {
             windows_args+=("$arg")
         fi
     done
+    prepare_editor_app "$exe"
+    rm -f "$WORK_ROOT/.altium-stopped"
     local started=$SECONDS rc=0
     if [ "${#windows_args[@]}" -eq 0 ]; then
         launch_logged altium "$(dirname "$exe")" "$wine_exe" || rc=$?
@@ -1071,7 +1075,8 @@ run_editor() {
     fi
     # The Altium app says "could not start" when this fails. A kill (Activity Monitor) or
     # a crash after Altium was up isn't a failed start, and its logs have the details.
-    if [ "$rc" -ge 128 ] || [ $((SECONDS - started)) -ge 60 ]; then
+    # Neither is `altium-wine.sh stop` or Force Quit and Reopen.
+    if [ "$rc" -ge 128 ] || [ $((SECONDS - started)) -ge 60 ] || [ -e "$WORK_ROOT/.altium-stopped" ]; then
         return 0
     fi
     return "$rc"
@@ -1203,74 +1208,40 @@ launcher_matches_root() {
         grep -qxF "export ALTIUM_WINE_ROOT=$(printf %q "$WORK_ROOT")" "$script"
 }
 
-cmd_launcher() {  # cmd_launcher [DIR]: a small .app that runs `altium-wine.sh run`, with Altium's icon
-    local dir="${1:-$HOME/Applications}" app legacy exe exe_name name="$LAUNCHER_NAME"
-    exe="$(find_altium_exe)"
-    [ -n "$exe" ] || die "Altium isn't installed in $PREFIX yet; install it first."
-    exe_name="$(basename "$exe")"
-    # Altium 17 and older (DXP.EXE) keep their version in the shortcut name.
-    case "$exe_name" in DXP.EXE|dxp.exe)
-        name="$LAUNCHER_NAME $(basename "$(dirname "$exe")" | sed 's/^AD//')" ;;
+altium_app_name() {  # altium_app_name EXE: the name macOS shows for this Altium
+    case "$(basename "$1")" in
+        # Altium 17 and older (DXP.EXE) keep their version in the name.
+        DXP.EXE|dxp.exe) echo "$LAUNCHER_NAME $(basename "$(dirname "$1")" | sed 's/^AD//')" ;;
+        *) echo "$LAUNCHER_NAME" ;;
     esac
-    app="$dir/$name.app"
-    legacy="$dir/$name (Wine).app"
-    mkdir -p "$dir" || die "Can't create $dir"
-    if [ -e "$app" ] || [ -L "$app" ]; then
-        launcher_matches_root "$app" || die "Can't replace $app. It belongs to another application or installation."
-    fi
+}
 
-    # macOS won't let an app read ~/Downloads, ~/Desktop or ~/Documents (it fails with
-    # "Operation not permitted", without a prompt), so the launcher runs a copy of such a kit.
-    local kit="$KIT_DIR"
+launcher_kit() {  # the kit an app can run: macOS won't let one read these folders
     case "$KIT_DIR/" in
-        "$HOME/Downloads/"*|"$HOME/Desktop/"*|"$HOME/Documents/"*)
-            kit="$WORK_ROOT/kit"
-            mkdir -p "$kit/logs"
-            rsync -a --delete --exclude logs/ --exclude dist/ --exclude config.local.sh \
-                --exclude .git/ --exclude .github/ --exclude __pycache__/ "$KIT_DIR/" "$kit/" \
-                || die "Couldn't copy the kit to $kit"
-            say "macOS blocks apps from reading $(dirname "$KIT_DIR"), so the launcher uses a copy of the kit:"
-            say "  $kit  (run \"altium-wine.sh launcher\" again after changing the kit here)"
-            ;;
+        "$HOME/Downloads/"*|"$HOME/Desktop/"*|"$HOME/Documents/"*) echo "$WORK_ROOT/kit" ;;
+        *) echo "$KIT_DIR" ;;
     esac
-    rm -rf "$app"
-    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+}
 
-    local icon_key=""
-    # The icon is optional; python3 only works once the Xcode Command Line Tools are installed.
-    if xcode-select -p >/dev/null 2>&1; then
-        local tmp png
-        tmp="$(mktemp -d)"
-        if png="$(python3 "$KIT_DIR/tools/exe-icon.py" "$exe" "$tmp/icon" 2>/dev/null)" &&
-           sips -s format icns "$png" --out "$app/Contents/Resources/AppIcon.icns" >/dev/null 2>&1; then
-            icon_key="<key>CFBundleIconFile</key><string>AppIcon</string>"
-        fi
-        rm -rf "$tmp"
+altium_icns() {  # altium_icns EXE OUT: Altium's icon; fails without the Command Line Tools
+    local tmp png status=1
+    xcode-select -p >/dev/null 2>&1 || return 1
+    tmp="$(mktemp -d)" || return 1
+    if png="$(python3 "$KIT_DIR/tools/exe-icon.py" "$1" "$tmp/icon" 2>/dev/null)" &&
+       sips -s format icns "$png" --out "$2" >/dev/null 2>&1; then
+        status=0
     fi
+    rm -rf "$tmp"
+    return "$status"
+}
 
-    cat > "$app/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key><string>$name</string>
-    <key>CFBundleIdentifier</key><string>local.altium-wine.launcher.$(echo "$WORK_ROOT" | shasum | cut -c1-8)</string>
-    <key>CFBundleExecutable</key><string>altium-wine-launcher</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    $icon_key
-    <!-- Wine shows its own Dock icon for Altium; the launcher itself stays out of the Dock. -->
-    <key>LSUIElement</key><true/>
-</dict>
-</plist>
-EOF
-    {
-        echo '#!/bin/bash'
-        echo "# Generated by altium-wine.sh launcher on $(date)."
-        printf 'export ALTIUM_WINE_ROOT=%q\n' "$WORK_ROOT"
-        echo 'export ALTIUM_WINE_LAUNCHER=1'
-        printf 'KIT=%q\n' "$kit"
-        cat <<'EOF'
+launcher_script() {  # launcher_script KIT: the program that an Altium app runs when it's opened
+    echo '#!/bin/bash'
+    echo "# Generated by altium-wine.sh."
+    printf 'export ALTIUM_WINE_ROOT=%q\n' "$WORK_ROOT"
+    echo 'export ALTIUM_WINE_LAUNCHER=1'
+    printf 'KIT=%q\n' "$1"
+    cat <<'EOF'
 if [ ! -f "$KIT/altium-wine.sh" ]; then
     osascript -e "display alert \"Altium Designer\" message \"The kit is missing: $KIT\""
     exit 1
@@ -1290,7 +1261,8 @@ log="$(mktemp "$log_dir/launcher.XXXXXXXX")" || exit 1
     shift 2
     /bin/bash "$kit/altium-wine.sh" run "$@"
     status=$?
-    if [ "$status" -ne 0 ]; then
+    # 128 and up: the kit was stopped on purpose.
+    if [ "$status" -ne 0 ] && [ "$status" -lt 128 ]; then
         /usr/bin/osascript -e "on run argv" \
             -e "display alert \"Altium Designer could not start\" message (\"Open this log for details:\" & return & item 1 of argv)" \
             -e "end run" "$log"
@@ -1301,7 +1273,188 @@ log="$(mktemp "$log_dir/launcher.XXXXXXXX")" || exit 1
     exit "$status"
 ' altium-launch "$KIT" "$log" "$@" </dev/null >>"$log" 2>&1 &
 EOF
-    } > "$app/Contents/MacOS/altium-wine-launcher"
+}
+
+# The app that a running Altium belongs to. Wine on its own runs Altium from a bare "wine"
+# program, so Keep in Dock would save an icon that can't open Altium. Here the app's main
+# program is the launcher, and Altium runs from the copy of Wine's loader next to it: macOS
+# shows both as one app, and its Dock icon opens Altium whether or not it's running.
+EDITOR_LOADER=""   # the loader that starts Altium; empty: plain $WINE
+prepare_editor_app() {  # prepare_editor_app EXE
+    EDITOR_LOADER=""
+    [ "${ALTIUM_WINE_DOCK_APP:-1}" = 1 ] || return 0
+    local exe="$1" wine_dir unix_dir loader app id name binary=wine managed=""
+    wine_dir="$(dirname "$WINE_BIN_DIR")"
+    unix_dir="$wine_dir/lib/wine/x86_64-unix"
+    loader="$unix_dir/wine"
+    name="$(altium_app_name "$exe")"
+    app="$WORK_ROOT/runtimes.noindex/$name.app"
+    id="local.altium-wine.runtime.$(echo "$WORK_ROOT" | shasum | cut -c1-8)"
+    if head -n 2 "$loader" 2>/dev/null | LC_ALL=C grep -aqF '# altium-wine app-control loader'; then
+        # tools/app-control.py already gave this Wine an app. Keep that one and its ID.
+        case "$exe" in *[xX]2.[eE][xX][eE]) ;; *) return 0 ;; esac
+        managed="$(sed -n "s/^ *exec '\(.*\.app\/Contents\/MacOS\/[^\/]*\)' \"\$@\"\$/\1/p" "$loader" | head -n 1)"
+        loader="$unix_dir/wine.before-app-control"
+        [ -n "$managed" ] && [ -x "$managed" ] || return 0
+        binary="$(basename "$managed")"
+        app="$(cd "$(dirname "$managed")/../.." && pwd -P)" || return 0
+        case "$app" in "$(cd "$WORK_ROOT" && pwd -P)"/*.app) ;; *) return 0 ;; esac
+        id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null)" || return 0
+    fi
+    if ! build_editor_app "$exe" "$app" "$id" "$name" "$binary" "$loader" "$wine_dir"; then
+        warn "Couldn't prepare the app for Altium's Dock icon. To keep Altium in the Dock, drag it there from $HOME/Applications."
+        return 0
+    fi
+    # macOS matches a running app by its real path, without symlinks.
+    EDITOR_LOADER="$(cd "$app/Contents/MacOS" && pwd -P)/$binary"
+}
+
+build_editor_app() {  # build_editor_app EXE APP ID NAME BINARY LOADER WINE_DIR; keeps a current one
+    local exe="$1" app="$2" id="$3" name="$4" binary="$5" loader="$6" wine_dir="$7"
+    local launcher_icon="$HOME/Applications/$name.app/Contents/Resources/AppIcon.icns"
+    local kit stamp new contents icon_key=""
+    [ -f "$loader" ] && [ -f "$wine_dir/lib/wine/x86_64-unix/ntdll.so" ] || return 1
+    kit="$(launcher_kit)"
+    stamp="$(
+        {
+            echo "1 $id $name $binary $wine_dir"
+            launcher_script "$kit"
+            cat "$loader"
+            cat "$launcher_icon" 2>/dev/null
+        } | shasum -a 256 | cut -d' ' -f1
+    )"
+    if [ -x "$app/Contents/MacOS/$binary" ] &&
+       [ "$(cat "$app/Contents/Resources/altium-wine-stamp" 2>/dev/null)" = "$stamp" ]; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$app")" && new="$(mktemp -d "$(dirname "$app")/.altium-app.XXXXXXXX")" || return 1
+    contents="$new/Contents"
+    if mkdir -p "$contents/MacOS" "$contents/Resources/vulkan/icd.d" &&
+       cp "$loader" "$contents/MacOS/$binary" &&
+       ln -s "$wine_dir/lib/wine/x86_64-unix/ntdll.so" "$contents/MacOS/ntdll.so" &&
+       launcher_script "$kit" > "$contents/MacOS/altium-wine-launcher" &&
+       chmod 755 "$new" "$contents/MacOS/$binary" "$contents/MacOS/altium-wine-launcher" &&
+       echo "$stamp" > "$contents/Resources/altium-wine-stamp" &&
+       # Vulkan looks for its driver inside the app. Keep Wine's MoltenVK working.
+       printf '{"file_format_version": "1.0.0", "ICD": {"library_path": "%s", "api_version": "1.4.0", "is_portability_driver": true}}\n' \
+           "$wine_dir/lib/libMoltenVK.dylib" > "$contents/Resources/vulkan/icd.d/MoltenVK_icd.json"
+    then
+        if cp "$launcher_icon" "$contents/Resources/AppIcon.icns" 2>/dev/null ||
+           altium_icns "$exe" "$contents/Resources/AppIcon.icns"; then
+            icon_key="<key>CFBundleIconFile</key><string>AppIcon</string>"
+        fi
+        cat > "$contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundleDisplayName</key><string>$name</string>
+    <key>CFBundleIdentifier</key><string>$id</string>
+    <key>CFBundleExecutable</key><string>altium-wine-launcher</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>10.15</string>
+    <key>NSPrincipalClass</key><string>WineApplication</string>
+    $icon_key
+</dict>
+</plist>
+EOF
+        if name_editor_loader "$contents/MacOS/$binary" "$id" "$name" &&
+           /usr/bin/plutil -lint "$contents/Info.plist" >/dev/null &&
+           /usr/bin/codesign --force --sign - --identifier "$id" "$contents/MacOS/$binary" 2>/dev/null &&
+           /usr/bin/codesign --force --sign - "$new" 2>/dev/null &&
+           /usr/bin/codesign --verify "$new" 2>/dev/null &&
+           rm -rf "$app" && mv "$new" "$app"; then
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+                -f "$app" 2>/dev/null
+            return 0
+        fi
+    fi
+    rm -rf "$new"
+    return 1
+}
+
+# Wine's loader contains its own Info.plist, and macOS takes the running program's name and
+# ID from there. Replace it with this app's, padded to the same length.
+name_editor_loader() {  # name_editor_loader FILE ID NAME
+    /usr/bin/perl -e '
+        my ($file, $id, $name) = @ARGV;
+        open(my $in, "<:raw", $file) or die;
+        local $/;
+        my $data = <$in>;
+        close $in;
+        my $plist = qq{<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>}
+            . join("", map { "<key>$_->[0]</key><string>$_->[1]</string>" }
+                ["CFBundleIdentifier", $id], ["CFBundleName", $name], ["CFBundleDisplayName", $name],
+                ["CFBundlePackageType", "APPL"], ["CFBundleVersion", "1"],
+                ["NSPrincipalClass", "WineApplication"]);
+        my $end = "</dict></plist>\n";
+        my $start = index($data, "<?xml");
+        my $stop = index($data, "</plist>", $start);
+        die if $start < 0 || $stop < 0 || index($data, "<?xml", $stop) >= 0;
+        my $length = $stop + length("</plist>") - $start;
+        die unless index(substr($data, $start, $length), "org.winehq.wine") >= 0;
+        my $room = $length - length($plist) - length($end);
+        die if $room < 0;
+        substr($data, $start, $length) = $plist . (" " x $room) . $end;
+        open(my $out, ">:raw", $file) or die;
+        print $out $data or die;
+        close $out or die;
+    ' "$1" "$2" "$3" 2>/dev/null
+}
+
+cmd_launcher() {  # cmd_launcher [DIR]: a small .app that runs `altium-wine.sh run`, with Altium's icon
+    local dir="${1:-$HOME/Applications}" app legacy exe name
+    exe="$(find_altium_exe)"
+    [ -n "$exe" ] || die "Altium isn't installed in $PREFIX yet; install it first."
+    name="$(altium_app_name "$exe")"
+    app="$dir/$name.app"
+    legacy="$dir/$name (Wine).app"
+    mkdir -p "$dir" || die "Can't create $dir"
+    if [ -e "$app" ] || [ -L "$app" ]; then
+        launcher_matches_root "$app" || die "Can't replace $app. It belongs to another application or installation."
+    fi
+
+    # macOS won't let an app read ~/Downloads, ~/Desktop or ~/Documents (it fails with
+    # "Operation not permitted", without a prompt), so the launcher runs a copy of such a kit.
+    local kit
+    kit="$(launcher_kit)"
+    if [ "$kit" != "$KIT_DIR" ]; then
+        mkdir -p "$kit/logs"
+        rsync -a --delete --exclude logs/ --exclude dist/ --exclude config.local.sh \
+            --exclude .git/ --exclude .github/ --exclude __pycache__/ "$KIT_DIR/" "$kit/" \
+            || die "Couldn't copy the kit to $kit"
+        say "macOS blocks apps from reading $(dirname "$KIT_DIR"), so the launcher uses a copy of the kit:"
+        say "  $kit  (run \"altium-wine.sh launcher\" again after changing the kit here)"
+    fi
+    rm -rf "$app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+
+    local icon_key=""
+    # The icon is optional.
+    if altium_icns "$exe" "$app/Contents/Resources/AppIcon.icns"; then
+        icon_key="<key>CFBundleIconFile</key><string>AppIcon</string>"
+    fi
+
+    cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundleIdentifier</key><string>local.altium-wine.launcher.$(echo "$WORK_ROOT" | shasum | cut -c1-8)</string>
+    <key>CFBundleExecutable</key><string>altium-wine-launcher</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    $icon_key
+    <!-- Wine shows its own Dock icon for Altium; the launcher itself stays out of the Dock. -->
+    <key>LSUIElement</key><true/>
+</dict>
+</plist>
+EOF
+    launcher_script "$kit" > "$app/Contents/MacOS/altium-wine-launcher"
     chmod +x "$app/Contents/MacOS/altium-wine-launcher" || die "Couldn't create the Altium launcher."
     /usr/bin/plutil -lint "$app/Contents/Info.plist" >/dev/null || die "The Altium launcher has an invalid Info.plist."
     local lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister

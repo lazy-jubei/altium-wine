@@ -56,6 +56,7 @@ Environment variables:
 | `PATCHED_MODULES_DIR` | Prebuilt `winemac.so`, `d2d1.dll` and `winhttp.dll` (+ `SHA256SUMS`) for the first `setup`, so no compiler is needed. |
 | `ALTIUM_WINEDEBUG` | `WINEDEBUG` channels for `run`. |
 | `KILL_WEBVIEW2=0` | Turns off the WebView2 watchdog. |
+| `ALTIUM_WINE_DOCK_APP=0` | Starts Altium from the plain Wine program instead of its own app (see Dock icon). |
 | `AD26_CEF_FALLBACK=0` | Lets Altium 26 initialize its own browser preference for the selected installation. |
 | `AD26_CEF_SOFTWARE_RENDERING=0` | Lets AD26's Home Page browser try Chromium's GPU path (it crashes under Wine). |
 | `WINE_D2D_LAZY_STATE=0` | Turns off the Direct2D state-caching part of patch 0003. |
@@ -110,9 +111,15 @@ Verification:
 
 WebView2's `VideoCaptureThread` spins forever under Wine and floods `wineserver`, which cut PCB panning from about 130 fps to about 50. The watchdog waits for two responsive, idle editor checks before ending the browser through Windows process APIs. The old fixed delay and global Unix-process cleanup could interrupt startup or affect later sessions. Cleanup now targets only this prefix's editor-owned browser processes, at least 20 seconds old, and is bound to the editor's process ID and creation time. Modal dialogs and busy editors defer it. If the readiness helper is missing, the browser is left running. Blocking it from starting instead makes Altium show "File not found (0x80070002)". `KILL_WEBVIEW2=0` turns the watchdog off.
 
+### Dock icon
+
+Wine runs Altium from a bare `wine` program, so **Keep in Dock** saved an icon that couldn't open Altium. `run` now starts Altium from `runtimes.noindex/Altium Designer.app` in the installation folder. The app's main program is the same script as the launcher in `~/Applications`, and Altium runs from a copy of Wine's loader next to it. macOS treats both as one app: clicking its icon switches to a running Altium, or starts it through the launcher. macOS takes the running program's name and ID from the Info.plist embedded in the loader, so the copy gets its own, padded to the same length and signed ad hoc. The app is rebuilt when Wine, the launcher script or the icon changes. If it can't be built, Altium starts from plain Wine as before.
+
+If `tools/app-control.py` already gave Altium an app, `run` keeps that app and its bundle ID and rebuilds it the same way. Altium always starts from the app's real path, because macOS doesn't match a running app through a symlink.
+
 ### Native app control
 
-Wine normally launches Altium's GUI from an unbundled loader. macOS app-control tools can then fail to attach because that process has no bundle identifier. Close Altium and run the optional Python 3 utility:
+macOS app-control tools can fail to attach to a process that has no bundle identifier. `run` now gives Altium one (see Dock icon). This optional Python 3 utility also covers Altium when it restarts itself, and lets you choose the bundle ID. Close Altium and run:
 
 ```bash
 python3 tools/app-control.py "$HOME/AltiumWine/wine-patched/Wine Staging.app" \
