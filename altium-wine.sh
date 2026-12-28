@@ -435,7 +435,8 @@ apply_registry() {  # imports base reg + optional wine-kit/extra.reg
         cp "$KIT_DIR/extra.reg" "$PREFIX/drive_c/altium-kit-extra.reg"
         "$WINE" regedit /S 'C:\altium-kit-extra.reg' >> "$log" 2>&1
         say "Imported extra.reg"
-        rm -f "$PREFIX/.altium-kit-display"  # extra.reg sets Retina mode; match the display again
+        # extra.reg sets Retina mode and WPF software rendering; `run` matches both again.
+        rm -f "$PREFIX/.altium-kit-display" "$PREFIX/.altium-kit-wpf"
     fi
 }
 
@@ -482,6 +483,37 @@ apply_display_scale() {  # match the main display: 2x drawing on Retina, antiali
         && WINEPREFIX="$PREFIX" "$WINE" reg add 'HKCU\Control Panel\Desktop' /v LogPixels /t REG_DWORD /d "$dpi" /f >/dev/null 2>&1 \
         && echo "$want" > "$PREFIX/.altium-kit-display" \
         && say "Display: Retina mode $want ($dpi DPI)"
+}
+
+# WPF draws Altium's dialogs, several panels and the multi-board schematic. In software the
+# multi-board schematic moves at about one frame per second. Hardware rendering needs patches
+# 0063 to 0065, and other programs in the prefix (Altium 17) keep software rendering.
+apply_wpf_rendering() {  # apply_wpf_rendering EXE
+    local want="${AD26_WPF_HARDWARE:-auto}" wine_lib value module
+    wine_lib="$(dirname "$WINE_BIN_DIR")/lib/wine"
+    if [ "$want" = auto ]; then
+        # Tested on Intel Macs only.
+        if is_intel_mac; then want=1; else want=0; fi
+    fi
+    case "$1" in *X2.EXE|*x2.exe) ;; *) want=0 ;; esac
+    for module in x86_64-windows/wined3d.dll x86_64-unix/winemac.so x86_64-unix/win32u.so; do
+        [ "$want" = 1 ] || break
+        LC_ALL=C grep -aFq ALTIUM_WPF_HARDWARE "$wine_lib/$module" && continue
+        warn "This Wine build lacks the WPF rendering fixes. Using software rendering for WPF windows."
+        want=0
+    done
+    if [ "$want" = 1 ]; then
+        export ALTIUM_WPF_HARDWARE=1
+        value=0
+    else
+        want=0
+        unset ALTIUM_WPF_HARDWARE
+        value=1
+    fi
+    [ "$(cat "$PREFIX/.altium-kit-wpf" 2>/dev/null)" = "$want" ] && return 0
+    WINEPREFIX="$PREFIX" "$WINE" reg add 'HKCU\Software\Microsoft\Avalon.Graphics' /v DisableHWAcceleration /t REG_DWORD /d "$value" /f >/dev/null 2>&1 \
+        && echo "$want" > "$PREFIX/.altium-kit-wpf" \
+        && say "WPF hardware rendering: $want"
 }
 
 install_dxvk() {  # copy d3d11/d3d10core next to X2.EXE (extra.reg limits the native override to X2.EXE)
@@ -1025,6 +1057,7 @@ run_editor() {
     wine_env "$WINEDEBUG_RUN"
     stop_idle_editor_prefix
     apply_display_scale
+    apply_wpf_rendering "$exe"
     # Match the sRGB GDI surfaces on both versions, including AD26's UI around its GPU canvas.
     case "$exe" in
         *X2.EXE|*x2.exe)

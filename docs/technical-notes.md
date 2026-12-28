@@ -58,6 +58,7 @@ Environment variables:
 | `KILL_WEBVIEW2=0` | Turns off the WebView2 watchdog. |
 | `ALTIUM_WINE_DOCK_APP=0` | Starts Altium from the plain Wine program instead of its own app (see Dock icon). |
 | `AD26_CEF_FALLBACK=0` | Lets Altium 26 initialize its own browser preference for the selected installation. |
+| `AD26_WPF_HARDWARE=0` | Draws Altium 26's WPF windows, including the multi-board schematic, in software again. `1` tries hardware rendering on Apple silicon. |
 | `AD26_CEF_SOFTWARE_RENDERING=0` | Lets AD26's Home Page browser try Chromium's GPU path (it crashes under Wine). |
 | `AD26_PARALLEL_MODELS=0` | Leaves the loading of embedded 3D models to Altium 26 (see below). |
 | `DOTNET_TieredPGO=1` | Uses .NET's default way of compiling in Altium 26 (see below). |
@@ -67,7 +68,7 @@ Environment variables:
 
 ### Wine fixes (`~/AltiumWine/wine-patched`)
 
-`build-patched-wine.sh` copies the stock bundle and changes nineteen files. Everything else stays byte-identical to the tested Gcenx build.
+`build-patched-wine.sh` copies the stock bundle and changes twenty files. Everything else stays byte-identical to the tested Gcenx build.
 
 | Problem | Fix | File changed |
 |---|---|---|
@@ -87,6 +88,7 @@ Environment variables:
 | Altium's window can't be dragged onto a screen above it (for example a monitor stacked above another, with the Dock in between): it stops at the lower screen's menu bar. Wine runs the move itself, then AppKit pushed a titled window back below the menu bar of the screen holding most of it, which for a tall window is always the lower one. | `patches/0039-winemac-cross-screen-moves.patch`: AppKit's screen constraint applies only while a native Mac title bar is dragged; windows Wine places stay where Windows rules put them. | `winemac.so` |
 | On a second monitor, Altium's workspace dropdown ("Not Connected") and other popups only flash: they are shown and focused but never drawn. Wine made them Cocoa children of Altium's hidden 0×0 application window, which it shows as a 1×1 window on the main display, and macOS keeps child windows on their parent's display when "Displays have separate Spaces" is on. | `patches/0040-winemac-zero-size-owner.patch`: windows owned by a zero-size window get no Cocoa parent; it has nothing on screen to keep them above. | `winemac.so` |
 | Vault labels clip at 200% scaling. AD17’s shared controls mix missing DPI baselines, fixed row heights and repeated inherited scaling. Wine also reports incorrect font heights and omits fractional text bounds and vertical overhang. | `tools/VaultDpiFix` corrects shared Vault layout and search containers locally, with exact AD17.1 assembly hash guards. `0030` fixes font heights; `0032` corrects measured text height; `0031` preserves Staging optimizations. | Local AD17 Vault controls; `gdiplus.dll` (both architectures) |
+| WPF windows drawn by the graphics card turn black, white or stale, or show text stretched over the whole window. Four causes: WPF presents only the rectangle it redrew, but a GL drawable loses the rest when the shared context moves to another window; a frame presented before macOS shows the new or resized view is lost, while WPF sends no other; macOS resets a context's viewport when it attaches it to a new view, which happened on another thread in the middle of a draw; and a popup's surface could be replaced while WPF's render thread was filling it. | `patches/0063-wined3d-wpf-presents.patch` shows the whole back buffer and repeats the last picture up to four times in about two seconds, unless something new was drawn. `patches/0064-winemac-gl-context-viewport.patch` attaches only on the context's own thread and keeps the viewport. `patches/0065-win32u-layered-surface-race.patch` keeps the popup's surface. They are active only with `ALTIUM_WPF_HARDWARE=1`, which `run` sets for Altium 26. | `wined3d.dll` (64-bit), `winemac.so`, `win32u.so` |
 
 `winemac.so` is built with `patches/0000-staging-winemac-no-flicker.patch`, which is wine-staging's own patch and is in the stock build too, so nothing from staging is lost.
 
@@ -108,6 +110,7 @@ Verification:
 - **Retina:** `RetinaMode=y` plus 192 DPI (200%). Without it, Wine renders at half resolution and text is jagged.
 - **Fonts:** Segoe UI is mapped to Arial (from corefonts). The fallback font drew `-` as a box.
 - **WPF dialogs** had black areas. `Avalon.Graphics\DisableHWAcceleration=1` renders them in software.
+  For Altium 26 on an Intel Mac, `run` allows hardware rendering instead (see "Multi-board schematics").
 - **WebView2** can fail to start its GPU process under Wine. The `AdditionalBrowserArguments` policy for `X2.EXE` applies to Altium features using WebView2. See the CefSharp fallback below for the AD26 Home Page.
 
 ### WebView2 watchdog
@@ -290,6 +293,36 @@ changes don't affect it. About two thirds of that is spent in thousands of short
 window, file, registry and memory calls, without a single large cause. The rest of
 opening is Altium's own single-threaded work on primitives, scene and panels, and
 starting its mesh process and .NET code for the first board.
+
+### Multi-board schematics
+
+Altium 26 draws the multi-board schematic (`.MbsDoc`) with WPF, unlike ordinary schematics.
+Software rendering therefore made it slow: about one screen update per second while scrolling
+or zooming in a 5K window. `AD26_WPF_HARDWARE` controls WPF's hardware rendering: `auto` (the
+default) turns it on for Intel Macs, `0` turns it off and `1` forces it on. It isn't tested on
+Apple silicon. Linux keeps software rendering. The multi-board assembly editor (`.MbaDoc`)
+draws with Direct3D 11 and doesn't depend on this setting.
+
+Measured with Altium 26.12.2 and its Mini PC example on an Intel Mac (Radeon RX 6900 XT, 5K
+display), in visible updates per second. The test sent 40 wheel steps per second, so it can't
+show more than 40. Each cell gives the range of three runs.
+
+| Multi-board schematic | Software | Hardware with patches 0063 to 0065 |
+|---|---:|---:|
+| Zoom, whole sheet | 0.7–1.5 | 38.5 |
+| Scroll, close view | 1.0–1.3 | 33–39 |
+| Zoom, close view | 0.5–0.8 | 32–38 |
+
+An ordinary schematic and the multi-board assembly reached 38 to 39 in the same test. After 12
+scrolls and zooms and back, the multi-board schematic was identical pixel for pixel. The Open
+Project dialog, which used to have black areas, was identical in six openings.
+
+The patches were also checked with a separate WPF program (`diagnostics/README.md`): windows
+stayed wrong in 18 of 20 runs without them and in none of 65 runs with them. The popup fault
+showed in 23 of 75 pictures without `0065` and in none of 493 with it.
+
+Not covered: panning by dragging with the patches, Apple silicon, and Altium 17, which keeps
+software rendering. The optional DXMT renderer wasn't tested together with it.
 
 ### Altium 26 shutdown on macOS
 

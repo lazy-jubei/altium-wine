@@ -1,0 +1,122 @@
+From: Altium-on-Wine kit
+Subject: winemac: keep the GL viewport when a context is attached to its view
+
+macOS sets a GL context's viewport and scissor rectangle to the view's size when
+it's attached. For a new window that happened on the Cocoa main thread while
+wined3d's thread was drawing with the context, so WPF text was now and then
+stretched over the whole window. Attach only on the context's own thread, and
+restore what the application had set. Opt-in with ALTIUM_WPF_HARDWARE=1.
+
+--- a/dlls/winemac.drv/cocoa_opengl.h
++++ b/dlls/winemac.drv/cocoa_opengl.h
+@@ -21,6 +21,9 @@
+ #import <AppKit/AppKit.h>
+ 
+ 
++/* ALTIUM_WPF_HARDWARE=1: GL contexts keep their viewport, and only their own thread attaches them. */
++BOOL macdrv_gl_keep_viewport(void);
++
+ @interface WineOpenGLContext : NSOpenGLContext
+ {
+     NSView* latentView;
+--- a/dlls/winemac.drv/cocoa_opengl.m
++++ b/dlls/winemac.drv/cocoa_opengl.m
+@@ -20,6 +20,8 @@
+ 
+ #define GL_SILENCE_DEPRECATION
+ #include <OpenGL/gl.h>
++#include <OpenGL/OpenGL.h>
++#include <OpenGL/CGLMacro.h>
+ #import "cocoa_opengl.h"
+ 
+ #include "macdrv_cocoa.h"
+@@ -29,6 +31,35 @@
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
+ 
++BOOL macdrv_gl_keep_viewport(void)
++{
++    static dispatch_once_t once;
++    static BOOL keep;
++
++    dispatch_once(&once, ^{
++        const char *value = getenv("ALTIUM_WPF_HARDWARE");
++        keep = value && !strcmp(value, "1");
++    });
++    return keep;
++}
++
++/* A context gets its view's size as viewport and scissor rectangle whenever it's
++ * attached. Windows does that only once, so keep what the application has set. */
++static void get_viewport(CGLContextObj cgl_ctx, GLint viewport[4], GLint scissor[4])
++{
++    if (!macdrv_gl_keep_viewport()) return;
++    glGetIntegerv(GL_VIEWPORT, viewport);
++    glGetIntegerv(GL_SCISSOR_BOX, scissor);
++}
++
++static void restore_viewport(CGLContextObj cgl_ctx, const GLint viewport[4], const GLint scissor[4])
++{
++    if (viewport[2] && viewport[3])
++        glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
++    if (scissor[2] && scissor[3])
++        glScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
++}
++
+ @interface WineOpenGLContext ()
+ @property (retain, nonatomic) NSView* latentView;
+ @property (nullable, weak) NSView *view;    /* redeclare this to avoid NSOpenGLContext's deprecation warnings */
+@@ -83,7 +114,10 @@ - (void) resetSurfaceIfBackingSizeChanged
+             view_backing[1] = backing_size[1];
+             macdrv_set_view_backing_size((macdrv_view)self.view, view_backing);
+ 
++            GLint viewport[4] = {0}, scissor[4] = {0};
+             NSView* save = self.view;
++
++            get_viewport(self.CGLContextObj, viewport, scissor);
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+             if ([NSThread isMainThread])
+@@ -96,6 +130,7 @@ - (void) resetSurfaceIfBackingSizeChanged
+                 [super setView:save];
+             });
+ #pragma clang diagnostic pop
++            restore_viewport(self.CGLContextObj, viewport, scissor);
+         }
+     }
+ 
+@@ -136,12 +171,16 @@ - (void) wine_updateBackingSize:(const CGSize*)size
+ 
+     - (void) setView:(NSView*)newView
+     {
++        GLint viewport[4] = {0}, scissor[4] = {0};
+         NSView* oldView = [self view];
++
++        get_viewport(self.CGLContextObj, viewport, scissor);
+         if ([NSThread isMainThread])
+             [super setView:newView];
+         else OnMainThread(^{
+             [super setView:newView];
+         });
++        restore_viewport(self.CGLContextObj, viewport, scissor);
+         [newView retain];
+         [oldView release];
+     }
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -728,10 +728,14 @@ - (void) viewWillDraw
+     {
+         [super viewWillDraw];
+ 
++        /* Attaching a context to its view resets the GL viewport and scissor rectangle.
++         * The thread that owns the context may be drawing with it right now, so only
++         * tell it that the view is ready. It attaches the view on its next flush. */
+         for (WineOpenGLContext* context in pendingGlContexts)
+         {
+             context.needsUpdate = TRUE;
+-            macdrv_update_opengl_context((macdrv_opengl_context)context);
++            if (!macdrv_gl_keep_viewport())
++                macdrv_update_opengl_context((macdrv_opengl_context)context);
+         }
+         [glContexts addObjectsFromArray:pendingGlContexts];
+         [pendingGlContexts removeAllObjects];

@@ -341,3 +341,37 @@ all streams of that file in three ways and prints a hash and the time for each;
 the hashes must be the same with stock Wine. Build it with the command in the
 file, for both architectures. Wine's own `storage32` and `stg_prop` tests
 (19,290 checks) also give the same results with both libraries.
+
+## WPF windows with hardware rendering
+
+`wpf-window-stress.cs` opens six WPF windows with fixed colour tiles and changes one
+small tile in each. `wpf-window-check.swift` photographs them and compares the fixed
+tiles. Both use only their own code. `wpf-runtime-host.cs` starts the program with
+the .NET desktop runtime that comes with Altium 26, so Altium itself isn't opened.
+
+Compile the C# files with a Roslyn `csc.exe`. The stress program needs references to
+the assemblies in `Microsoft.NETCore.App` and `Microsoft.WindowsDesktop.App`, and a
+`wpf-window-stress.runtimeconfig.json` that names `Microsoft.WindowsDesktop.App` 10.0.0.
+
+```sh
+swiftc -O -parse-as-library wpf-window-check.swift -o wpf-window-check
+export ALTIUM_WPF_HARDWARE=1    # turns patches 0063 to 0065 on
+for seed in 1 2 3 4 5; do
+  wine wpf-runtime-host.exe wpf-window-stress.dll 36 $seed & sleep 3
+done
+./wpf-window-check 20 /tmp/bad
+```
+
+Add `still` for windows that draw only once, like most dialogs. A frame that gets lost
+there isn't repaired by the next one.
+
+`layered-window-race.c` provokes the popup fault of patch 0065 directly and needs no
+.NET. Its windows use titles that the same checker understands:
+`layered-window-race.exe SECONDS SEED`.
+
+Start the programs one after the other. When five started at once, some drew nothing
+at all, with software rendering too.
+
+Set `DisableHWAcceleration` in `HKCU\Software\Microsoft\Avalon.Graphics` to 0 first.
+Run it with the original modules as well: the faults are random, and a check that
+never fails there proves nothing.

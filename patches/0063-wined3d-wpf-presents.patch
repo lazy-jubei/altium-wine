@@ -1,0 +1,319 @@
+From: Altium-on-Wine kit
+Subject: wined3d: show WPF's whole picture, and show it again when a window settles
+
+WPF presents only the rectangle it redrew and relies on the window keeping the
+rest. macdrv's pixel formats claim WGL_SWAP_COPY_ARB, but the drawable loses its
+content when the GL context moves to another window, and all WPF windows share
+one context. Everything outside the rectangle came out black or stale.
+Unscaled partial presents of a copy swapchain now show the whole back buffer.
+
+macOS also shows a new or resized GL view a moment later than Windows. A frame
+presented before that is lost, and WPF doesn't send another one. The command
+stream thread presents the same back buffer again after 40, 150, 500 and 1500 ms
+unless something has drawn to it.
+Opt-in with ALTIUM_WPF_HARDWARE=1. Apply after 0022.
+
+--- a/dlls/wined3d/cs.c
++++ b/dlls/wined3d/cs.c
+@@ -661,6 +661,97 @@ static void wined3d_cs_exec_nop(struct wined3d_cs *cs, const void *data)
+ {
+ }
+ 
++static BOOL wined3d_cs_queue_is_empty(const struct wined3d_cs *cs, const struct wined3d_cs_queue *queue);
++
++/* macOS shows a new or resized window's GL view a moment after Windows would, and a frame
++ * presented before that is lost. WPF draws on demand and doesn't send another one, so the
++ * window stayed black or white. Show the last picture again until the view has settled. */
++static const unsigned int repeat_delays[] = {40, 150, 500, 1500};
++
++void wined3d_swapchain_cancel_repeat(struct wined3d_swapchain *swapchain)
++{
++    list_remove(&swapchain->repeat_entry);
++    list_init(&swapchain->repeat_entry);
++}
++
++static void wined3d_cs_update_next_repeat(struct wined3d_cs *cs)
++{
++    struct wined3d_swapchain *swapchain;
++    ULONGLONG next = 0;
++
++    LIST_FOR_EACH_ENTRY(swapchain, &cs->repeat_list, struct wined3d_swapchain, repeat_entry)
++    {
++        if (!next || swapchain->repeat_time < next)
++            next = swapchain->repeat_time;
++    }
++    cs->next_repeat = next;
++}
++
++static void wined3d_cs_schedule_repeat(struct wined3d_cs *cs, struct wined3d_swapchain *swapchain)
++{
++    const struct wined3d_swapchain_desc *desc = &swapchain->state.desc;
++
++    wined3d_swapchain_cancel_repeat(swapchain);
++    if (!wined3d_settings.whole_copy_present || !desc->windowed
++            || desc->swap_effect != WINED3D_SWAP_EFFECT_COPY
++            || wined3d_get_renderer() != WINED3D_RENDERER_OPENGL)
++        return;
++    swapchain->repeat_index = 0;
++    swapchain->repeat_time = GetTickCount64() + repeat_delays[0];
++    list_add_tail(&cs->repeat_list, &swapchain->repeat_entry);
++    wined3d_cs_update_next_repeat(cs);
++}
++
++/* Something draws to this resource. If it's a back buffer, it no longer has the picture that
++ * was presented. */
++static void wined3d_cs_cancel_repeat(struct wined3d_cs *cs, struct wined3d_resource *resource)
++{
++    struct wined3d_swapchain *swapchain;
++
++    if (!cs->next_repeat || !resource || resource->type != WINED3D_RTYPE_TEXTURE_2D)
++        return;
++    if ((swapchain = texture_from_resource(resource)->swapchain))
++        wined3d_swapchain_cancel_repeat(swapchain);
++}
++
++static void wined3d_cs_repeat_presents(struct wined3d_cs *cs)
++{
++    struct wined3d_swapchain *swapchain, *cursor;
++    ULONGLONG now = GetTickCount64();
++    RECT rect;
++
++    if (now < cs->next_repeat)
++        return;
++
++    /* Other threads change or destroy swapchains only with the mutex held and the queue
++     * empty. They may wait for this thread with the mutex held, so never wait for it. */
++    if (!wined3d_mutex_try_lock())
++    {
++        cs->next_repeat = now + 10;
++        return;
++    }
++    if (wined3d_cs_queue_is_empty(cs, &cs->queue[WINED3D_CS_QUEUE_DEFAULT])
++            && wined3d_cs_queue_is_empty(cs, &cs->queue[WINED3D_CS_QUEUE_MAP]))
++    {
++        LIST_FOR_EACH_ENTRY_SAFE(swapchain, cursor, &cs->repeat_list, struct wined3d_swapchain, repeat_entry)
++        {
++            if (now < swapchain->repeat_time)
++                continue;
++            GetClientRect(swapchain->win_handle, &rect);
++            if (rect.right && rect.bottom && rect.right <= swapchain->state.desc.backbuffer_width
++                    && rect.bottom <= swapchain->state.desc.backbuffer_height)
++                swapchain->swapchain_ops->swapchain_present(swapchain,
++                        &rect, &rect, swapchain->swap_interval, 0);
++            if (++swapchain->repeat_index == ARRAY_SIZE(repeat_delays))
++                wined3d_swapchain_cancel_repeat(swapchain);
++            else
++                swapchain->repeat_time = now + repeat_delays[swapchain->repeat_index];
++        }
++        wined3d_cs_update_next_repeat(cs);
++    }
++    wined3d_mutex_unlock();
++}
++
+ static void wined3d_cs_exec_present(struct wined3d_cs *cs, const void *data)
+ {
+     static LARGE_INTEGER freq;
+@@ -716,6 +807,7 @@ static void wined3d_cs_exec_present(struct wined3d_cs *cs, const void *data)
+     }
+ 
+     swapchain->swapchain_ops->swapchain_present(swapchain, &op->src_rect, &op->dst_rect, op->swap_interval, op->flags);
++    wined3d_cs_schedule_repeat(cs, swapchain);
+ 
+     /* Discard buffers if the swap effect allows it. */
+     back_buffer = swapchain->back_buffers[desc->backbuffer_count - 1];
+@@ -790,6 +882,9 @@ static void wined3d_cs_exec_clear(struct wined3d_cs *cs, const void *data)
+     struct wined3d_device *device = cs->c.device;
+     const struct wined3d_cs_clear *op = data;
+ 
++    if (op->rt_count && op->fb.render_targets[0])
++        wined3d_cs_cancel_repeat(cs, op->fb.render_targets[0]->resource);
++
+     device->blitter->ops->blitter_clear(device->blitter, device, op->rt_count, &op->fb,
+             op->rect_count, op->rects, &op->draw_rect, op->flags, &op->color, op->depth, op->stencil);
+ }
+@@ -1068,6 +1163,9 @@ static void wined3d_cs_exec_draw(struct wined3d_cs *cs, const void *data)
+     const struct wined3d_cs_draw *op = data;
+     unsigned int i;
+ 
++    if (state->fb.render_targets[0])
++        wined3d_cs_cancel_repeat(cs, state->fb.render_targets[0]->resource);
++
+     base_vertex_idx = 0;
+     if (!op->parameters.indirect)
+     {
+@@ -2594,6 +2692,8 @@ static void wined3d_cs_exec_blt_sub_resource(struct wined3d_cs *cs, const void *
+ {
+     const struct wined3d_cs_blt_sub_resource *op = data;
+ 
++    wined3d_cs_cancel_repeat(cs, op->dst_resource);
++
+     if (op->dst_resource->type == WINED3D_RTYPE_BUFFER)
+     {
+         wined3d_buffer_copy(buffer_from_resource(op->dst_resource), op->dst_box.left,
+@@ -3444,9 +3544,17 @@ static void wined3d_cs_wait_event(struct wined3d_cs *cs)
+ {
+     static const LARGE_INTEGER query_timeout = {.QuadPart = WINED3D_CS_COMMAND_WAIT_WITH_QUERIES_TIMEOUT * -10};
+     const LARGE_INTEGER *timeout = NULL;
++    LARGE_INTEGER repeat_timeout;
+ 
+     if (!list_empty(&cs->query_poll_list))
+         timeout = &query_timeout;
++    else if (cs->next_repeat)
++    {
++        ULONGLONG now = GetTickCount64();
++
++        repeat_timeout.QuadPart = cs->next_repeat > now ? (LONGLONG)(cs->next_repeat - now) * -10000 : -1;
++        timeout = &repeat_timeout;
++    }
+ 
+     InterlockedExchange(&cs->waiting_for_event, TRUE);
+ 
+@@ -3574,6 +3682,12 @@ static DWORD WINAPI wined3d_cs_run(void *ctx)
+             queue = &cs->queue[WINED3D_CS_QUEUE_DEFAULT];
+             if (wined3d_cs_queue_is_empty(cs, queue))
+             {
++                if (cs->next_repeat)
++                {
++                    wined3d_cs_command_lock(cs);
++                    wined3d_cs_repeat_presents(cs);
++                    wined3d_cs_command_unlock(cs);
++                }
+                 YieldProcessor();
+                 if (++spin_count >= WINED3D_CS_SPIN_COUNT)
+                 {
+@@ -3632,6 +3746,7 @@ struct wined3d_cs *wined3d_cs_create(struct wined3d_device *device,
+ 
+     if (!(cs = calloc(1, sizeof(*cs))))
+         return NULL;
++    list_init(&cs->repeat_list);
+ 
+     if (FAILED(wined3d_state_create(device, levels, level_count, &cs->c.state)))
+     {
+--- a/dlls/wined3d/swapchain.c
++++ b/dlls/wined3d/swapchain.c
+@@ -190,6 +190,7 @@ ULONG CDECL wined3d_swapchain_decref(struct wined3d_swapchain *swapchain)
+         if (device->swapchain_count && device->swapchains[0] == swapchain)
+             wined3d_device_uninit_3d(device);
+         wined3d_cs_finish(device->cs, WINED3D_CS_QUEUE_DEFAULT);
++        wined3d_swapchain_cancel_repeat(swapchain);
+ 
+         if (swapchain->dc)
+             wined3d_release_dc(swapchain->win_handle, swapchain->dc);
+@@ -641,6 +642,21 @@ static bool swapchain_present_is_partial_copy(struct wined3d_swapchain *swapchai
+     return false;
+ }
+ 
++/* WPF presents only the rectangle it redrew and expects the window to keep the rest. A GL
++ * drawable that keeps its content across swaps (WGL_SWAP_COPY_ARB) still loses it when the
++ * context moves to another window, and all WPF windows share one context. The back buffer of
++ * a copy swapchain keeps the complete picture, so show all of it unless it's moved or scaled. */
++static bool swapchain_gl_present_whole(const struct wined3d_swapchain *swapchain,
++        const RECT *src_rect, const RECT *dst_rect, RECT *whole)
++{
++    const struct wined3d_swapchain_desc *desc = &swapchain->state.desc;
++
++    if (!wined3d_settings.whole_copy_present || !desc->windowed || !EqualRect(src_rect, dst_rect))
++        return false;
++    GetClientRect(swapchain->win_handle, whole);
++    return whole->right <= desc->backbuffer_width && whole->bottom <= desc->backbuffer_height;
++}
++
+ static void swapchain_gl_present(struct wined3d_swapchain *swapchain,
+         const RECT *src_rect, const RECT *dst_rect, unsigned int swap_interval, uint32_t flags)
+ {
+@@ -649,6 +665,7 @@ static void swapchain_gl_present(struct wined3d_swapchain *swapchain,
+     const struct wined3d_gl_info *gl_info;
+     struct wined3d_context_gl *context_gl;
+     struct wined3d_context *context;
++    RECT whole;
+ 
+     context = context_acquire(swapchain->device, swapchain->front_buffer, 0);
+     context_gl = wined3d_context_gl(context);
+@@ -661,6 +678,10 @@ static void swapchain_gl_present(struct wined3d_swapchain *swapchain,
+ 
+     TRACE("Presenting DC %p.\n", context_gl->dc);
+ 
++    if (swapchain_present_is_partial_copy(swapchain, dst_rect)
++            && swapchain_gl_present_whole(swapchain, src_rect, dst_rect, &whole))
++        src_rect = dst_rect = &whole;
++
+     pixel_format = &wined3d_adapter_gl(swapchain->device->adapter)->pixel_formats[context_gl->pixel_format - 1];
+     if (context_gl->dc == wined3d_device_gl(swapchain->device)->backup_dc
+             || (pixel_format->swap_method != WGL_SWAP_COPY_ARB
+@@ -1723,6 +1744,7 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
+     swapchain->parent = parent;
+     swapchain->parent_ops = parent_ops;
+     swapchain->ref = 1;
++    list_init(&swapchain->repeat_entry);
+     swapchain->win_handle = window;
+     swapchain->swap_interval = WINED3D_SWAP_INTERVAL_DEFAULT;
+     if (desc->flags & WINED3D_SWAPCHAIN_FRAME_LATENCY_WAITABLE_OBJECT)
+--- a/dlls/wined3d/wined3d_main.c
++++ b/dlls/wined3d/wined3d_main.c
+@@ -342,6 +342,8 @@ static BOOL wined3d_dll_init(HINSTANCE hInstDLL)
+      */
+     wined3d_settings.altium_queued_up = getenv("ALTIUM_D3D9_QUEUED_UP")
+             && !strcmp(getenv("ALTIUM_D3D9_QUEUED_UP"), "1");
++    wined3d_settings.whole_copy_present = getenv("ALTIUM_WPF_HARDWARE")
++            && !strcmp(getenv("ALTIUM_WPF_HARDWARE"), "1");
+ 
+     env = getenv("WINE_D3D_CONFIG");
+ 
+@@ -561,6 +563,11 @@ void WINAPI wined3d_mutex_lock(void)
+     EnterCriticalSection(&wined3d_cs);
+ }
+ 
++BOOL wined3d_mutex_try_lock(void)
++{
++    return TryEnterCriticalSection(&wined3d_cs);
++}
++
+ void WINAPI wined3d_mutex_unlock(void)
+ {
+     LeaveCriticalSection(&wined3d_cs);
+--- a/dlls/wined3d/wined3d_private.h
++++ b/dlls/wined3d/wined3d_private.h
+@@ -495,6 +495,7 @@ struct wined3d_settings
+     bool cb_access_map_w;
+     bool ffp_hlsl;
+     bool altium_queued_up;
++    bool whole_copy_present;
+ };
+ 
+ extern struct wined3d_settings wined3d_settings;
+@@ -3712,6 +3713,11 @@ struct wined3d_cs
+ 
+     HANDLE event;
+     LONG waiting_for_event;
++
++    /* Swapchains whose last picture is presented again. Changed on the CS
++     * thread, or with an empty queue and the wined3d mutex held. */
++    struct list repeat_list;
++    ULONGLONG next_repeat;
+ };
+ 
+ static inline void wined3d_device_context_lock(struct wined3d_device_context *context)
+@@ -3726,6 +3732,8 @@ static inline void wined3d_device_context_unlock(struct wined3d_device_context *
+         wined3d_mutex_unlock();
+ }
+ 
++BOOL wined3d_mutex_try_lock(void);
++
+ struct wined3d_cs *wined3d_cs_create(struct wined3d_device *device,
+         const enum wined3d_feature_level *levels, unsigned int level_count);
+ void wined3d_cs_destroy(struct wined3d_cs *cs);
+@@ -4133,8 +4141,14 @@ struct wined3d_swapchain
+     struct wined3d_swapchain_state state;
+     HWND win_handle;
+     HDC dc;
++
++    struct list repeat_entry;
++    unsigned int repeat_index;
++    ULONGLONG repeat_time;
+ };
+ 
++void wined3d_swapchain_cancel_repeat(struct wined3d_swapchain *swapchain);
++
+ void wined3d_swapchain_activate(struct wined3d_swapchain *swapchain, BOOL activate);
+ void wined3d_swapchain_cleanup(struct wined3d_swapchain *swapchain);
+ struct wined3d_output * wined3d_swapchain_get_output(const struct wined3d_swapchain *swapchain);

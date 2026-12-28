@@ -37,6 +37,7 @@ Windows Registry Editor Version 5.00
 "X2.EXE"="--no-sandbox --disable-gpu --disable-gpu-compositing --in-process-gpu --disable-features=RendererCodeIntegrity,CalculateNativeWinOcclusion"
 
 ; WPF windows (Open Project dialog, license page, ...) render through Direct3D 9 on Wine's
-; OpenGL backend and come out with black areas. Software rendering draws them correctly.
+; OpenGL backend and came out with black areas. Software rendering draws them correctly.
+; For Altium 26, `run` allows hardware rendering when Wine has the fixes (AD26_WPF_HARDWARE).
 [HKEY_CURRENT_USER\Software\Microsoft\Avalon.Graphics]
 "DisableHWAcceleration"=dword:00000001

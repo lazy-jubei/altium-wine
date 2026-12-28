@@ -4,10 +4,10 @@
 #
 # Usage:  bash build-patched-wine.sh [--modules DIR] [--export DIR] [--clean]
 #
-#   (none)          build winemac.so, win32u.so, d2d1.dll, dwrite.dll, winhttp.dll, msado15.dll (64- and 32-bit) and the
+#   (none)          build winemac.so, win32u.so, wined3d.dll, d2d1.dll, dwrite.dll, winhttp.dll, msado15.dll (64- and 32-bit) and the
 #                   32-bit d3dx9_43.dll, kernelbase.dll, d3d9.dll, wined3d.dll and wineserver from Wine 11.16 sources + patches/
 #   --modules DIR   skip the build; take the files from DIR (e.g. a release download):
-#                   winemac.so, win32u.so, d2d1.dll, dwrite.dll, winhttp.dll, msado15.dll, msado15-i386.dll,
+#                   winemac.so, win32u.so, wined3d.dll, d2d1.dll, dwrite.dll, winhttp.dll, msado15.dll, msado15-i386.dll,
 #                   d3dx9_43-i386.dll, kernelbase-i386.dll, d3d9-i386.dll, wined3d-i386.dll, wineserver,
 #                   altium-gdi-copy-arm64, altium-ui-ready.exe and
 #                   optionally altium-browser-launch.exe, ad26-models.dll,
@@ -34,6 +34,7 @@
 #   x86_64-windows/user32.dll   patches/pe-add-stub-exports.py InheritWindowMonitor=1 (binary patch)
 #   i386-windows/d3d9.dll       patches/0016 (Staging baseline) + 0015 + 0019 (AD17 ring uploads)
 #   i386-windows/wined3d.dll    patches/0018 (Staging baseline) + 0019 + 0022 (AD17 uploads)
+#   x86_64-windows/wined3d.dll  patches/0018 (Staging baseline) + 0063 (AD26 WPF windows)
 #   bin/wineserver              patches/0014 (Staging baseline) + 0005 (EPIPE) + 0013 (signed DPI)
 #                               + 0048 (mapping directory) + 0061 (CoreCLR backing file)
 #
@@ -76,7 +77,7 @@ WINE_SRC_SHA256="c66e2090343dcd727f7f7fd2f87ee0bfb0b118790c1d745ab7b8a4c3a4197f2
 FREETYPE_REV="526ec5c47b9ebccc4754c85ac0c0cdf7c85a5e9b"
 FREETYPE_SRC_URL="https://codeload.github.com/freetype/freetype/tar.gz/$FREETYPE_REV"
 FREETYPE_SRC_SHA256="d24f53b60034dc5c48e90d122d432a8f04a05b9e0a98c8d8e49b4a759207ce2e"
-SOURCE_PATCHES="0000-staging-winemac-no-flicker.patch 0002-winemac-clip-client-surfaces.patch 0003-d2d1-fast-redraw.patch 0037-d2d1-ordered-solid-batch.patch 0038-d2d1-text-aa-scaled.patch 0004-winhttp-infinite-receive-timeout.patch 0006-msado15-command-parameter-properties.patch 0007-winemac-activate-blocking-popup.patch 0008-d3dx9-staging-sync.patch 0009-d3dx9-effect-setrawvalue-struct-arrays.patch 0010-kernelbase-altiumms-pipe-write-event.patch 0011-kernelbase-staging-sync.patch 0012-winemac-separate-modal-owner.patch 0017-winemac-altium-panel-close-activation.patch 0020-winemac-altium-panel-queued-clicks.patch 0021-winemac-srgb-altium-windows.patch 0014-server-staging-sync.patch 0005-server-wakeup-epipe.patch 0013-server-signed-dpi-scaling.patch 0016-d3d9-staging-sync.patch 0015-d3d9-ad17-buffer-uploads.patch 0018-wined3d-staging-sync.patch 0019-d3d9-ring-upload-hints.patch 0022-wined3d-ad17-immediate-uploads.patch 0023-winemac-schematic-performance.patch 0029-winemac-main-thread-reentry.patch 0031-gdiplus-staging-sync.patch 0030-gdiplus-font-height-dpi.patch 0032-gdiplus-measure-string-height.patch 0057-gdiplus-windows-cell-metrics.patch 0033-winemac-accessibility-window.patch 0034-winemac-altium26-panel-close.patch 0035-winemac-altium-view-hide-activation.patch 0036-wined3d-vulkan-msaa-present.patch 0039-winemac-cross-screen-moves.patch 0040-winemac-zero-size-owner.patch 0042-dwrite-cache-scaled-glyphs.patch 0043-winemac-restore-clicked-window-order.patch 0045-winemac-dxmt-client-surfaces.patch 0047-winemac-altium-ctrl-shift-wheel.patch 0048-server-private-mapping-directory.patch 0050-winemac-metal-gdi-background.patch 0051-winemac-source-dib-copy-interface.patch 0052-win32u-host-vulkan-portability.patch 0053-win32u-staging-sync.patch 0054-winemac-retina-frame-padding.patch 0055-winemac-client-present-handoff.patch 0056-winemac-icon-premultiplied-alpha.patch 0058-winemac-retired-client-order.patch 0060-win32u-maximized-client-caption.patch 0061-server-coreclr-backing.patch 0062-ole32-larger-reads.patch"
+SOURCE_PATCHES="0000-staging-winemac-no-flicker.patch 0002-winemac-clip-client-surfaces.patch 0003-d2d1-fast-redraw.patch 0037-d2d1-ordered-solid-batch.patch 0038-d2d1-text-aa-scaled.patch 0004-winhttp-infinite-receive-timeout.patch 0006-msado15-command-parameter-properties.patch 0007-winemac-activate-blocking-popup.patch 0008-d3dx9-staging-sync.patch 0009-d3dx9-effect-setrawvalue-struct-arrays.patch 0010-kernelbase-altiumms-pipe-write-event.patch 0011-kernelbase-staging-sync.patch 0012-winemac-separate-modal-owner.patch 0017-winemac-altium-panel-close-activation.patch 0020-winemac-altium-panel-queued-clicks.patch 0021-winemac-srgb-altium-windows.patch 0014-server-staging-sync.patch 0005-server-wakeup-epipe.patch 0013-server-signed-dpi-scaling.patch 0016-d3d9-staging-sync.patch 0015-d3d9-ad17-buffer-uploads.patch 0018-wined3d-staging-sync.patch 0019-d3d9-ring-upload-hints.patch 0022-wined3d-ad17-immediate-uploads.patch 0023-winemac-schematic-performance.patch 0029-winemac-main-thread-reentry.patch 0031-gdiplus-staging-sync.patch 0030-gdiplus-font-height-dpi.patch 0032-gdiplus-measure-string-height.patch 0057-gdiplus-windows-cell-metrics.patch 0033-winemac-accessibility-window.patch 0034-winemac-altium26-panel-close.patch 0035-winemac-altium-view-hide-activation.patch 0036-wined3d-vulkan-msaa-present.patch 0039-winemac-cross-screen-moves.patch 0040-winemac-zero-size-owner.patch 0042-dwrite-cache-scaled-glyphs.patch 0043-winemac-restore-clicked-window-order.patch 0045-winemac-dxmt-client-surfaces.patch 0047-winemac-altium-ctrl-shift-wheel.patch 0048-server-private-mapping-directory.patch 0050-winemac-metal-gdi-background.patch 0051-winemac-source-dib-copy-interface.patch 0052-win32u-host-vulkan-portability.patch 0053-win32u-staging-sync.patch 0054-winemac-retina-frame-padding.patch 0055-winemac-client-present-handoff.patch 0056-winemac-icon-premultiplied-alpha.patch 0058-winemac-retired-client-order.patch 0060-win32u-maximized-client-caption.patch 0061-server-coreclr-backing.patch 0062-ole32-larger-reads.patch 0063-wined3d-wpf-presents.patch 0064-winemac-gl-context-viewport.patch 0065-win32u-layered-surface-race.patch"
 # built file | place in the bundle (relative to lib/wine) | name in a modules directory
 TARGETS="dlls/winemac.drv/winemac.so|x86_64-unix/winemac.so|winemac.so
 dlls/win32u/win32u.so|x86_64-unix/win32u.so|win32u.so
@@ -93,6 +94,7 @@ dlls/d3dx9_43/i386-windows/d3dx9_43.dll|i386-windows/d3dx9_43.dll|d3dx9_43-i386.
 dlls/kernelbase/i386-windows/kernelbase.dll|i386-windows/kernelbase.dll|kernelbase-i386.dll
 dlls/d3d9/i386-windows/d3d9.dll|i386-windows/d3d9.dll|d3d9-i386.dll
 dlls/wined3d/i386-windows/wined3d.dll|i386-windows/wined3d.dll|wined3d-i386.dll
+dlls/wined3d/x86_64-windows/wined3d.dll|x86_64-windows/wined3d.dll|wined3d.dll
 server/wineserver|../../bin/wineserver|wineserver"
 NATIVE_MODULE="altium-gdi-copy-arm64"
 READINESS_MODULE="altium-ui-ready.exe"
@@ -238,8 +240,10 @@ build_modules() {
     for t in $MODELS_MODULES; do cp "$BUILD_ROOT/ad26-models/$t" "$MODULES_DIR/" || die "Missing build output $t"; done
     codesign -s - -f "$MODULES_DIR/$NATIVE_MODULE" 2>/dev/null || die "Could not sign native GDI worker"
     codesign -s - -f "$MODULES_DIR/wineserver" 2>/dev/null || die "Could not sign the rebuilt wineserver"
-    # The unstripped d3dx9 is 2.6 MB (the stock one is 0.6 MB); the other modules ship as built.
+    # The unstripped d3dx9 is 2.6 MB (the stock one is 0.6 MB) and the 64-bit wined3d is 25 MB.
+    # The other modules ship as built.
     "$llvm/bin/llvm-strip" --strip-unneeded "$MODULES_DIR/d3dx9_43-i386.dll" 2>/dev/null || true
+    "$llvm/bin/llvm-strip" --strip-debug "$MODULES_DIR/wined3d.dll" 2>/dev/null || true
     # shellcheck disable=SC2086
     ( cd "$MODULES_DIR" && shasum -a 256 $BUILT_MODULES "$BROWSER_MODULE" $MODELS_MODULES > SHA256SUMS )
 }
@@ -355,7 +359,7 @@ cp "$WINE_ROOT/VERSION" "$NEW/VERSION"
     echo "binary patches: wow64cpu-rosetta-trampoline.py, pe-add-stub-exports.py InheritWindowMonitor=1"
     echo "changed files (sha256):"
     ( cd "$LIBW" && shasum -a 256 x86_64-unix/winemac.so x86_64-unix/win32u.so x86_64-windows/d2d1.dll x86_64-windows/dwrite.dll x86_64-windows/winhttp.dll \
-        x86_64-windows/gdiplus.dll i386-windows/gdiplus.dll x86_64-windows/ole32.dll i386-windows/ole32.dll x86_64-windows/msado15.dll i386-windows/msado15.dll i386-windows/d3dx9_43.dll i386-windows/kernelbase.dll i386-windows/d3d9.dll i386-windows/wined3d.dll \
+        x86_64-windows/gdiplus.dll i386-windows/gdiplus.dll x86_64-windows/ole32.dll i386-windows/ole32.dll x86_64-windows/msado15.dll i386-windows/msado15.dll i386-windows/d3dx9_43.dll i386-windows/kernelbase.dll i386-windows/d3d9.dll i386-windows/wined3d.dll x86_64-windows/wined3d.dll \
         x86_64-windows/wow64cpu.dll x86_64-windows/user32.dll ) | sed 's/^/  /'
     ( cd "$BINW" && shasum -a 256 wineserver "$NATIVE_MODULE" "$READINESS_MODULE"
       for f in "$BROWSER_MODULE" $MODELS_MODULES; do

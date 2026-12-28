@@ -15,7 +15,7 @@ archive includes its AUTHORS, LICENSE and COPYING.LIB files.
 
 `build-patched-wine.sh` contains the configure options, compiler selection,
 module targets, patch order and binary transformations. It builds the matching `winemac.so` and `win32u.so`,
-`d2d1.dll`, `dwrite.dll`, `winhttp.dll`, `gdiplus.dll` (64- and 32-bit), `msado15.dll` (64- and 32-bit), the 32-bit `d3dx9_43.dll`, `kernelbase.dll`, `d3d9.dll`, `wined3d.dll`, and `wineserver`
+`d2d1.dll`, `dwrite.dll`, `winhttp.dll`, `gdiplus.dll` (64- and 32-bit), `msado15.dll` (64- and 32-bit), the 32-bit `d3dx9_43.dll`, `kernelbase.dll`, `d3d9.dll`, `wined3d.dll` (32- and 64-bit), and `wineserver`
 from Wine 11.16 source. `winemac.so` also includes Wine Staging's no-flicker patch,
 which is retained in `patches/0000`; `d3dx9_43.dll` includes Wine Staging's d3dx9 changes,
 retained in `patches/0008`. The rebuilt `kernelbase.dll` retains Wine Staging's six
@@ -91,6 +91,12 @@ See [the shutdown measurements](technical-notes.md#altium-26-shutdown-on-macos).
 `0062` makes both `ole32.dll` builds read compound files (Altium's documents and
 libraries) in larger pieces. Wine Staging 11.16 has no `ole32` patches.
 See [opening boards](technical-notes.md#opening-boards-in-altium-26).
+
+`0063`, `0064` and `0065` make hardware-drawn WPF windows reliable for Altium 26.
+`0063` follows `0022` in `wined3d.dll`, which is now also shipped in its 64-bit
+build. `0064` follows the other `winemac.so` patches and `0065` follows `0060` in
+`win32u.so`. All three stay inactive unless `ALTIUM_WPF_HARDWARE=1` is set.
+
 `wow64cpu.dll` and `user32.dll` are transformed from the checksum-pinned stock
 bundle by two Python patchers in `patches/`. The server is compiled from source. No other stock modules are
 distributed in this repository's module archive.
