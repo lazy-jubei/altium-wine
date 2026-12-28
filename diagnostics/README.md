@@ -362,6 +362,14 @@ done
 ./wpf-window-check 20 /tmp/bad
 ```
 
+The checker exits with 0 after usable captures with no persistent errors, 1 for a
+confirmed mismatch, and 2 when it cannot establish a result (including missing
+screen capture permission, zero samples, timeout or unresolved checks).
+Use a different picture prefix per batch. Saved filenames include the seed
+and window index so they can be matched to the correct process. Check the
+reported seed count before comparing builds. Simultaneous startup can produce
+white windows on both builds. Keep the three-second stagger shown above.
+
 Add `still` for windows that draw only once, like most dialogs. A frame that gets lost
 there isn't repaired by the next one.
 
@@ -375,3 +383,13 @@ at all, with software rendering too.
 Set `DisableHWAcceleration` in `HKCU\Software\Microsoft\Avalon.Graphics` to 0 first.
 Run it with the original modules as well: the faults are random, and a check that
 never fails there proves nothing.
+
+### Docked Properties focus on exit
+
+Build `docked-view-focus.c` as `X2.EXE` with x86_64-w64-mingw32-clang and
+`-luser32`. Use an isolated Wine prefix. Run with `--before` through patch
+0066 and `--after` with 0067. Only case 0 (focus inside a docked panel)
+should return focus to the document frame. The other cases cover a document
+view and a panel that does not own focus. Also test in Altium 26 by closing
+and reopening docked Properties via Panels while a sample MbsDoc is active,
+then exiting with the panel focused. Check for a Delphi exception before exit.

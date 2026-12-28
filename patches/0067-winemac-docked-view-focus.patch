@@ -1,0 +1,36 @@
+From: Altium-on-Wine kit
+Subject: winemac: return focus before Altium detaches a docked view
+
+An active docked Properties panel shares the document frame. The floating
+panel guard in 0035 misses it. Move focus while the Delphi parent exists.
+Restrict this to X2.EXE and a focused view inside a client bar.
+
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1995,6 +1995,26 @@
+     if (focus != hwnd && !NtUserIsChild(hwnd, focus)) return;
+     memset(buffer, 0, sizeof(buffer));
+     NtUserGetClassName(panel, FALSE, &name);
++    /* A docked panel shares its document frame's activation. Move focus
++     * before Delphi detaches the view, but leave document tabs alone. */
++    if (!wcscmp(buffer, u"TDocumentForm") && !wcsicmp(base ? base + 1 : image, u"X2.EXE") &&
++            NtUserIsWindowEnabled(panel) && NtUserIsWindowVisible(panel) &&
++            NtUserGetWindowThread(panel, NULL) == GetCurrentThreadId())
++    {
++        HWND parent = hwnd;
++        while ((parent = NtUserGetAncestor(parent, GA_PARENT)) && parent != panel)
++        {
++            memset(buffer, 0, sizeof(buffer));
++            NtUserGetClassName(parent, FALSE, &name);
++            if (wcscmp(buffer, u"TClientBarControl")) continue;
++            thread_data->deactivating_altium_view = TRUE;
++            TRACE("returning focus from docked view %p to frame %p\n", hwnd, panel);
++            NtUserSetFocus(panel);
++            thread_data->deactivating_altium_view = FALSE;
++            break;
++        }
++        return;
++    }
+     if (wcscmp(buffer, u"TClientBarControl")) return;
+     owner = NtUserGetWindowRelative(panel, GW_OWNER);
+     if (!owner || !NtUserIsWindowEnabled(owner) || !NtUserIsWindowVisible(owner)

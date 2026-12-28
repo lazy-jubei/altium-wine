@@ -530,8 +530,11 @@ option needs the macOS Command Line Tools and a wineserver built with patch
 Wine prefix files stay on their ordinary storage. Wine uses its normal directory
 if the RAM directory is unavailable or creating a mapping file there fails.
 
-Before each start the launcher writes one byte to the RAM disk. If that takes more
-than 3 s, it warns and Wine uses its normal directory. macOS locked up this disk once
+Before each start the launcher checks the mounted images, then verifies the
+private directory and writes and syncs one byte. Image discovery and the
+directory/write probe each have a 3 s timeout. If another process holds the
+setup lock, or a probe fails, the launcher warns and continues with the normal
+mapping directory. This does not put a time limit on formatting a new volume. macOS locked up this disk once
 on an M4 with 24 GB: every write there waited in `cluster_push_err` until a restart, and
 `wineserver` couldn't be killed. It couldn't be reproduced: not in eight Altium sessions
 with two boards each, with 5.2 million writes (162 GB), with a full disk or with a 2 TiB
@@ -597,6 +600,14 @@ This also covers Windows-injected input and scripted closes without recursively
 dispatching mouse messages. The enabled owner must be visible and on the same
 thread; inactive panels and document tabs retain normal handling. A per-thread
 guard prevents re-entry from deactivation callbacks.
+
+Patch `0067` covers a separate case in X2.EXE. After reopening docked
+Properties, the focused Windows Forms control can still belong to the panel
+as Delphi detaches the view. The active root is already the document frame.
+Transfer focus to that frame only when the hidden view has a TClientBarControl
+ancestor. Keep the existing activation logic for floating panels. The failure
+reported “Control 'View…' has no parent window” even when X2 later exited
+with status zero, so check for the exception dialog as well.
 
 `diagnostics/panel-view-lifetime.c` reproduces the ordering in a disposable Wine
 prefix without Altium or CAD files. Build it as `DXP.EXE` or `X2.EXE`; run with
