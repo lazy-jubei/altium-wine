@@ -1059,6 +1059,8 @@ run_editor() {
     export ALTIUM_CTRL_SHIFT_WHEEL="${AD_CTRL_SHIFT_WHEEL:-${ALTIUM_CTRL_SHIFT_WHEEL:-1}}"
     wine_env "$WINEDEBUG_RUN"
     stop_idle_editor_prefix
+    prepare_editor_app "$exe"
+    start_signed_wineserver
     apply_display_scale
     apply_wpf_rendering "$exe"
     # Match the sRGB GDI surfaces on both versions, including AD26's UI around its GPU canvas.
@@ -1121,7 +1123,6 @@ run_editor() {
             windows_args+=("$arg")
         fi
     done
-    prepare_editor_app "$exe"
     rm -f "$WORK_ROOT/.altium-stopped"
     case "$exe" in *X2.EXE|*x2.exe) start_model_helper ;; esac
     local started=$SECONDS rc=0
@@ -1416,6 +1417,19 @@ install_signed_app() {  # install_signed_app EXE APP NAME BINARY LOADER; keeps a
     fi
     rm -rf "$new"
     return 1
+}
+
+# wineserver opens Altium's files, and macOS asks and remembers for the bundle that it's in. Wine's own
+# bundle is unsigned, so every update made macOS ask again, with all of Altium waiting for the answer.
+# The signed app holds the same wineserver. A link in Wine's folder starts that one: it then finds
+# Wine's files, and the clients that follow find it running.
+start_signed_wineserver() {
+    local signed link="$WINE_BIN_DIR/altium-wineserver"
+    [ -n "$EDITOR_ARGV0" ] || return 0
+    signed="$(dirname "$EDITOR_LOADER")/wineserver"
+    # Another build of Wine must keep its own server.
+    [ -x "$signed" ] && cmp -s "$signed" "$WINESERVER" || return 0
+    ln -sfn "$signed" "$link" 2>/dev/null && "$link" </dev/null >/dev/null 2>&1 || true
 }
 
 build_editor_app() {  # build_editor_app EXE APP ID NAME BINARY LOADER WINE_DIR; keeps a current one

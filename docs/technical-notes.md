@@ -857,6 +857,13 @@ macOS asks again after updates. Releases therefore contain `tools/app/signed-app
 by `tools/build-signed-app.sh` with the maintainer's own certificate. The key isn't part of the repo
 or a release. It is not an Apple Developer ID, and it doesn't vouch for the app to Gatekeeper.
 
+Altium's files are opened by `wineserver`, and macOS asks and remembers for the bundle that program is
+in. Wine's own bundle is unsigned, so macOS stored a fingerprint of that exact build and asked again
+after every update, and all of Altium stood still until the answer came. The signed app therefore
+contains the release's `wineserver`, and the launcher starts that one first, through the link
+`bin/altium-wineserver` (it finds Wine's files by the path it was started with). Tested on macOS 15.8 by
+replacing both the app and `wineserver` with other builds: no question came back.
+
 Nothing inside the app may change after signing. The installation and kit folders are extended
 attributes on the app, Altium's icon is set the way Finder sets a custom icon, Wine's loader finds
 Wine through its `argv[0]`, and Vulkan's driver file is named by `VK_DRIVER_FILES`. Altium 17, another

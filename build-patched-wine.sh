@@ -327,7 +327,10 @@ for f in $MODELS_MODULES; do  # optional: module sets from before this helper do
     [ ! -f "$MODULES_DIR/$f" ] || install -m 755 "$MODULES_DIR/$f" "$BINW/$f" || die "Copy AD26 model helper failed"
 done
 chmod 755 "$BINW/wineserver" || die "Could not set wineserver permissions"
-codesign -s - -f "$BINW/wineserver" 2>/dev/null || die "Could not sign wineserver"
+# A release's wineserver is signed already, the same as the one in the Altium app.
+codesign -dv "$BINW/wineserver" 2>&1 | grep -qx 'Identifier=local.altium-wine.altium-designer' &&
+    codesign --verify "$BINW/wineserver" 2>/dev/null ||
+    codesign -s - -f "$BINW/wineserver" 2>/dev/null || die "Could not sign wineserver"
 
 # Keep DXMT's builtin DLLs in a separate copy so AD17 and DXVK keep the
 # normal Wine Direct3D modules. Both copies use the same wineserver build.
