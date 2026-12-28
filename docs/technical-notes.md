@@ -529,6 +529,15 @@ option needs the macOS Command Line Tools and a wineserver built with patch
 `/Volumes/AltiumWineRAM` for anonymous mapping files. Project files and permanent
 Wine prefix files stay on their ordinary storage. Wine uses its normal directory
 if the RAM directory is unavailable or creating a mapping file there fails.
+
+Before each start the launcher writes one byte to the RAM disk. If that takes more
+than 3 s, it warns and Wine uses its normal directory. macOS locked up this disk once
+on an M4 with 24 GB: every write there waited in `cluster_push_err` until a restart, and
+`wineserver` couldn't be killed. It couldn't be reproduced: not in eight Altium sessions
+with two boards each, with 5.2 million writes (162 GB), with a full disk or with a 2 TiB
+sparse file. Little memory was free when it happened. The check doesn't help a session
+that is already running.
+
 Set `AD_RAM_MAPPINGS=0` in `config.local.sh` to disable automatic RAM mapping
 setup. The launcher still accepts `AD26_RAM_MAPPINGS` when `AD_RAM_MAPPINGS` is
 unset. Changes to the mapping directory take effect after the prefix's wineserver

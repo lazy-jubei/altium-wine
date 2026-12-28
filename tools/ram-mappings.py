@@ -16,6 +16,14 @@ VOLUME_NAME = "AltiumWineRAM"
 VOLUME_PATH = Path("/Volumes") / VOLUME_NAME
 MAPPINGS_PATH = VOLUME_PATH / "mappings"
 HDIUTIL = "/usr/bin/hdiutil"
+WRITE_TIMEOUT = 3
+WRITE_CHECK = """
+import os, sys
+fd = os.open(sys.argv[1], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+os.unlink(sys.argv[1])
+os.write(fd, b"x")
+os.fsync(fd)
+"""
 
 
 def image_at_mount():
@@ -56,6 +64,25 @@ def ensure_ram_volume():
         raise
 
 
+def check_writable(directory):
+    """macOS once locked up this disk: every write waited until the Mac was restarted, and Wine with it.
+
+    A process that waits there can't be ended, so a separate one tries it and is left behind.
+    """
+    check = subprocess.Popen(
+        [sys.executable, "-c", WRITE_CHECK, str(directory / f"check-{os.getpid()}")],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        status = check.wait(WRITE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        check.kill()
+        raise RuntimeError(f"{VOLUME_PATH} doesn't respond; restart the Mac to use it again") from None
+    if status != 0:
+        raise RuntimeError(f"cannot write to {directory}")
+
+
 def private_path(metadata, file_type):
     return file_type(metadata.st_mode) and metadata.st_uid == os.getuid() and not (metadata.st_mode & 0o077)
 
@@ -71,6 +98,7 @@ def main():
         MAPPINGS_PATH.mkdir(mode=0o700, exist_ok=True)
         if not private_path(MAPPINGS_PATH.lstat(), stat.S_ISDIR):
             raise RuntimeError("the RAM mapping directory must be private and owned by the current user")
+        check_writable(MAPPINGS_PATH)
         print(MAPPINGS_PATH)
 
 
