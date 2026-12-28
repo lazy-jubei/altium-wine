@@ -1036,11 +1036,12 @@ run_editor() {
                     ;;
                 dxmt)
                     select_ad26_dxmt
-                    relative_exe="${exe#"$PREFIX/drive_c/"}"
-                    wine_exe="C:\\${relative_exe//\//\\}"
                     ;;
                 *) die "Unknown AD26_RENDERER: $AD26_RENDERER" ;;
             esac
+            # With the full path, webview2_watchdog finds the editor however Wine started it.
+            relative_exe="${exe#"$PREFIX/drive_c/"}"
+            wine_exe="C:\\${relative_exe//\//\\}"
             ;;
     esac
     case "$exe" in *DXP.EXE|*dxp.exe)
