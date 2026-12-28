@@ -31,6 +31,7 @@
 #                               structure arrays: Altium 17's lit 3D view was black)
 #   i386-windows/kernelbase.dll patches/0010 (AltiumMS synchronous pipe-write completion) + 0011 (Staging baseline)
 #   x86_64-windows/wow64cpu.dll patches/wow64cpu-rosetta-trampoline.py (binary patch)
+#   x86_64-unix/ntdll.so        patches/ntdll-relocated-start.py (binary patch)
 #   x86_64-windows/user32.dll   patches/pe-add-stub-exports.py InheritWindowMonitor=1 (binary patch)
 #   i386-windows/d3d9.dll       patches/0016 (Staging baseline) + 0015 + 0019 (AD17 ring uploads)
 #   i386-windows/wined3d.dll    patches/0018 (Staging baseline) + 0019 + 0022 (AD17 uploads)
@@ -307,6 +308,15 @@ else
         || die "user32 patch failed"
 
 fi
+# Older module sets don't have ntdll.so; the bundle's own one stays then.
+if [ -f "$MODULES_DIR/ntdll.so" ]; then
+    cp "$MODULES_DIR/ntdll.so" "$LIBW/x86_64-unix/ntdll.so" || die "Copy ntdll.so failed"
+    echo "  installed prepatched ntdll.so"
+elif [ ! -f "$MODULES_DIR/wow64cpu.dll" ]; then
+    python3 "$KIT_DIR/patches/ntdll-relocated-start.py" "$STOCKW/x86_64-unix/ntdll.so" "$LIBW/x86_64-unix/ntdll.so" \
+        || die "ntdll patch failed"
+    codesign -s - -f "$LIBW/x86_64-unix/ntdll.so" 2>/dev/null || die "Could not sign ntdll.so"
+fi
 for t in $TARGETS; do
     f="${t##*|}"; rel="${t#*|}"; rel="${rel%|*}"; dst="$LIBW/$rel"
     [ -f "$dst" ] || die "Unexpected bundle layout: $dst missing"
@@ -359,11 +369,11 @@ cp "$WINE_ROOT/VERSION" "$NEW/VERSION"
     echo "built: $(date)"
     echo "base:  $FLAVOR $VER  ($(basename "$STOCK_APP"))"
     echo "source patches: $SOURCE_PATCHES"
-    echo "binary patches: wow64cpu-rosetta-trampoline.py, pe-add-stub-exports.py InheritWindowMonitor=1"
+    echo "binary patches: wow64cpu-rosetta-trampoline.py, ntdll-relocated-start.py, pe-add-stub-exports.py InheritWindowMonitor=1"
     echo "changed files (sha256):"
     ( cd "$LIBW" && shasum -a 256 x86_64-unix/winemac.so x86_64-unix/win32u.so x86_64-windows/d2d1.dll x86_64-windows/dwrite.dll x86_64-windows/winhttp.dll \
         x86_64-windows/gdiplus.dll i386-windows/gdiplus.dll x86_64-windows/ole32.dll i386-windows/ole32.dll x86_64-windows/msado15.dll i386-windows/msado15.dll i386-windows/d3dx9_43.dll i386-windows/kernelbase.dll i386-windows/d3d9.dll i386-windows/wined3d.dll x86_64-windows/wined3d.dll \
-        x86_64-windows/wow64cpu.dll x86_64-windows/user32.dll ) | sed 's/^/  /'
+        x86_64-windows/wow64cpu.dll x86_64-windows/user32.dll x86_64-unix/ntdll.so ) | sed 's/^/  /'
     ( cd "$BINW" && shasum -a 256 wineserver "$NATIVE_MODULE" "$READINESS_MODULE"
       for f in "$BROWSER_MODULE" $MODELS_MODULES; do
           if [ -f "$f" ]; then shasum -a 256 "$f"; fi
@@ -397,7 +407,7 @@ if [ -n "$EXPORT_DIR" ]; then
         rel="${t#*|}"; rel="${rel%|*}"
         cp "$L/$rel" "$EXPORT_DIR/${t##*|}" || die "Export failed"
     done
-    cp "$L/x86_64-windows/wow64cpu.dll" "$L/x86_64-windows/user32.dll" "$EXPORT_DIR/" \
+    cp "$L/x86_64-windows/wow64cpu.dll" "$L/x86_64-windows/user32.dll" "$L/x86_64-unix/ntdll.so" "$EXPORT_DIR/" \
         || die "Export failed"
     cp "$PATCHED_ROOT/$(basename "$STOCK_APP")/Contents/Resources/wine/bin/$NATIVE_MODULE" "$EXPORT_DIR/" || die "Native worker export failed"
     cp "$PATCHED_ROOT/$(basename "$STOCK_APP")/Contents/Resources/wine/bin/$READINESS_MODULE" "$EXPORT_DIR/" || die "UI readiness helper export failed"
@@ -413,7 +423,7 @@ if [ -n "$EXPORT_DIR" ]; then
     done
     cp "$PATCHED_ROOT/PATCHES" "$EXPORT_DIR/PATCHES"
     # shellcheck disable=SC2086
-    ( cd "$EXPORT_DIR" && shasum -a 256 $export_modules wow64cpu.dll user32.dll > SHA256SUMS )
+    ( cd "$EXPORT_DIR" && shasum -a 256 $export_modules wow64cpu.dll user32.dll ntdll.so > SHA256SUMS )
     say "Exported modules to $EXPORT_DIR"
 fi
 

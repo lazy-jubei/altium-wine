@@ -100,8 +100,8 @@ build. `0064` follows the other `winemac.so` patches and `0065` follows `0060` i
 don't mix these files with older ones. All of them stay inactive unless
 `ALTIUM_WPF_HARDWARE=1` is set.
 
-`wow64cpu.dll` and `user32.dll` are transformed from the checksum-pinned stock
-bundle by two Python patchers in `patches/`. The server is compiled from source. No other stock modules are
+`wow64cpu.dll`, `user32.dll` and `ntdll.so` are transformed from the checksum-pinned stock
+bundle by three Python patchers in `patches/`. The server is compiled from source. No other stock modules are
 distributed in this repository's module archive.
 
 To build the kit's replacements on an Apple Silicon Mac with Rosetta 2,
