@@ -58,7 +58,7 @@ Environment variables:
 | `KILL_WEBVIEW2=0` | Turns off the WebView2 watchdog. |
 | `ALTIUM_WINE_DOCK_APP=0` | Starts Altium from the plain Wine program instead of its own app (see Dock icon). |
 | `AD26_CEF_FALLBACK=0` | Lets Altium 26 initialize its own browser preference for the selected installation. |
-| `AD26_WPF_HARDWARE=0` | Draws Altium 26's WPF windows, including the multi-board schematic, in software again. `1` tries hardware rendering on Apple silicon. |
+| `AD26_WPF_HARDWARE=0` | Draws Altium 26's WPF windows, including the multi-board schematic, in software again. |
 | `AD26_CEF_SOFTWARE_RENDERING=0` | Lets AD26's Home Page browser try Chromium's GPU path (it crashes under Wine). |
 | `AD26_PARALLEL_MODELS=0` | Leaves the loading of embedded 3D models to Altium 26 (see below). |
 | `DOTNET_TieredPGO=1` | Uses .NET's default way of compiling in Altium 26 (see below). |
@@ -299,8 +299,7 @@ starting its mesh process and .NET code for the first board.
 Altium 26 draws the multi-board schematic (`.MbsDoc`) with WPF, unlike ordinary schematics.
 Software rendering therefore made it slow: about one screen update per second while scrolling
 or zooming in a 5K window. `AD26_WPF_HARDWARE` controls WPF's hardware rendering: `auto` (the
-default) turns it on for Intel Macs, `0` turns it off and `1` forces it on. It isn't tested on
-Apple silicon. Linux keeps software rendering. The multi-board assembly editor (`.MbaDoc`)
+default) and `1` turn it on, `0` turns it off. Linux keeps software rendering. The multi-board assembly editor (`.MbaDoc`)
 draws with Direct3D 11 and doesn't depend on this setting.
 
 Measured with Altium 26.12.2 and its Mini PC example on an Intel Mac (Radeon RX 6900 XT, 5K
@@ -327,7 +326,11 @@ swapchain, after it has presented one picture, and paints the panel with GDI. Th
 one picture stayed on top: on an M4 the panel was black or cut off. With `0066` it's
 drawn as in software rendering, also after closing and reopening the panel.
 
-Not covered: panning by dragging with the patches, Apple silicon, and Altium 17, which keeps
+On an M4 (5K display, macOS 15.8.4) the same test showed these updates per second, in one or
+two runs of 5 s each: zooming the whole sheet 1.8 in software and 33 in hardware, scrolling a
+close view 0.8 and 14, zooming it 0.8 and 14 to 15.
+
+Not covered: panning by dragging with the patches, and Altium 17, which keeps
 software rendering. The optional DXMT renderer wasn't tested together with it.
 
 ### Altium 26 shutdown on macOS

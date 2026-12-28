@@ -92,7 +92,7 @@ AD26_D2D_PRIMITIVE_CACHE="${AD26_D2D_PRIMITIVE_CACHE:-1}"
 AD26_D2D_BATCH="${AD26_D2D_BATCH:-1}"
 
 # AD26: draw WPF windows (dialogs, panels, the multi-board schematic) with the graphics card.
-# auto: on for Intel Macs, off for Apple silicon, where it hasn't been tested. 1: on. 0: off.
+# auto: on. 1: on. 0: off.
 AD26_WPF_HARDWARE="${AD26_WPF_HARDWARE:-auto}"
 
 # Optional rebuilt D3D11 renderer; see tools/build-ad26-dxvk.sh.

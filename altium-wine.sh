@@ -492,8 +492,7 @@ apply_wpf_rendering() {  # apply_wpf_rendering EXE
     local want="${AD26_WPF_HARDWARE:-auto}" wine_lib value module
     wine_lib="$(dirname "$WINE_BIN_DIR")/lib/wine"
     if [ "$want" = auto ]; then
-        # Tested on Intel Macs only.
-        if is_intel_mac; then want=1; else want=0; fi
+        want=1
     fi
     case "$1" in *X2.EXE|*x2.exe) ;; *) want=0 ;; esac
     for module in x86_64-windows/wined3d.dll x86_64-unix/winemac.so x86_64-unix/win32u.so; do
