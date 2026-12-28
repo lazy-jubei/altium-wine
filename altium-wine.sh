@@ -1379,16 +1379,35 @@ app_bundle_id() {
     /usr/bin/plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null
 }
 
+# macOS ties file access to an app's signature. An ad hoc one changes with every build, so it asks
+# again after each update. With this certificate in the keychain, the answer stays.
+SIGNING_NAME="Altium and CircuitMaker on Wine (local)"
+signing_identity() {  # the certificate's SHA-1, or - for ad hoc
+    local id
+    id="$(/usr/bin/security find-identity -p codesigning 2>/dev/null |
+        awk -v n="\"$SIGNING_NAME\"" 'index($0, n) { print $2; exit }')"
+    echo "${id:--}"
+}
+sign_app() {  # sign_app IDENTITY ARGS...; ad hoc if the certificate can't be used within 20 seconds
+    local identity="$1"; shift
+    if [ "$identity" != - ]; then
+        /usr/bin/perl -e 'alarm 20; exec @ARGV' /usr/bin/codesign --force --timestamp=none --sign "$identity" "$@" 2>/dev/null && return 0
+    fi
+    /usr/bin/codesign --force --sign - "$@" 2>/dev/null
+}
+
 build_editor_app() {  # build_editor_app EXE APP ID NAME BINARY LOADER WINE_DIR; keeps a current one
     local exe="$1" app="$2" id="$3" name="$4" binary="$5" loader="$6" wine_dir="$7"
     local launcher_icon="$app/Contents/Resources/AppIcon.icns"
     [ -f "$launcher_icon" ] || launcher_icon="$HOME/Applications/$name.app/Contents/Resources/AppIcon.icns"
-    local kit stamp new contents icon_key=""
+    local kit stamp new contents icon_key="" identity
     [ -f "$loader" ] && [ -f "$wine_dir/lib/wine/x86_64-unix/ntdll.so" ] || return 1
     kit="$(launcher_kit)"
+    identity="$(signing_identity)"
     stamp="$(
         {
             echo "2 $id $name $binary $wine_dir"
+            [ "$identity" = - ] || echo "signed $identity"
             launcher_script "$kit"
             cat "$loader"
             cat "$launcher_icon" 2>/dev/null
@@ -1434,8 +1453,8 @@ build_editor_app() {  # build_editor_app EXE APP ID NAME BINARY LOADER WINE_DIR;
 EOF
         if name_editor_loader "$contents/MacOS/$binary" "$id" "$name" &&
            /usr/bin/plutil -lint "$contents/Info.plist" >/dev/null &&
-           /usr/bin/codesign --force --sign - --identifier "$id" "$contents/MacOS/$binary" 2>/dev/null &&
-           /usr/bin/codesign --force --sign - "$new" 2>/dev/null &&
+           sign_app "$identity" --identifier "$id" "$contents/MacOS/$binary" &&
+           sign_app "$identity" "$new" &&
            /usr/bin/codesign --verify "$new" 2>/dev/null &&
            rm -rf "$app" && mv "$new" "$app"; then
             /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
