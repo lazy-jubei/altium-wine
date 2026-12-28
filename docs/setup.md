@@ -68,5 +68,5 @@ DXVK-macOS (about 4 MB, checksum-verified) is downloaded the first time you `run
 
 - **Sign-in:** Altium opens your Mac's browser. After the browser says "You have successfully authenticated", restart Altium (File › Exit, then `run` again). The session only shows up after a restart.
 - **Local network prompt:** macOS asks the app that launched Wine for "local network" access because Altium searches for license servers. Allow it only if you use an on-premise Altium server.
-- **Home Page:** turn it off in Preferences › System › General. It's a WebView2 page that stays blank under Wine.
+- **Home Page** may appear white for a few seconds while Altium 26 loads its built-in browser. If the whole app stops responding, check for a macOS permission dialog behind it. If only the page stays blank, check the [CefSharp and WebView2 settings](technical-notes.md#ad26-cefsharp-home-page).
 

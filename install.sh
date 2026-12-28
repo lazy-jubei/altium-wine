@@ -388,8 +388,8 @@ Next time, open Altium Designer from Applications."
             echo "  Start Altium:  bash \"$aw\" run"
         fi
         echo "  First start: sign in through the browser, then quit and start Altium again (the"
-        echo "  session only shows up after a restart). Turn the Home Page off in Preferences >"
-        echo "  System > General; it stays blank under Wine."
+        echo "  session only shows up after a restart). Altium 26's Home Page may appear white"
+        echo "  briefly while loading. If the app stalls, check for a macOS permission dialog."
     else
         echo "  Wine is ready. Install Altium later with:"
         echo "    bash \"$kit/install.sh\" --altium-installer <online .exe, offline folder, or .zip>"
