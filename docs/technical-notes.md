@@ -198,6 +198,37 @@ Altium 26.10.1, measured with MoltenVK frame statistics on an M4:
 - **Debug logging** is errors-only by default. For a traced run: `ALTIUM_WINEDEBUG="+timestamp,+pid,+tid,+seh,+loaddll" bash altium-wine.sh run`.
 - **Measuring:** run `MVK_CONFIG_PERFORMANCE_TRACKING=1 MVK_CONFIG_PERFORMANCE_LOGGING_FRAME_COUNT=30 MVK_CONFIG_LOG_LEVEL=3 bash altium-wine.sh run`, then grep the log for `avg FPS`. DXVK's HUD doesn't render on MoltenVK.
 
+### Altium 26 shutdown on macOS
+
+The [64-bit Windows CoreCLR allocator](https://github.com/dotnet/runtime/blob/v10.0.0/src/coreclr/minipal/Windows/doublemapping.cpp#L57-L73)
+reserves a 2 TiB section so the runtime can map generated code through
+separate writable and executable views. Wine backs the reservation with
+an unlinked temporary file. Its logical size can be much larger than the
+space used. In one slow shutdown the file had about 70 MiB allocated.
+
+With the prefix on a separate SSD and the temporary file on the system
+APFS volume, a single close in `wineserver` took 13.526 s. An independent
+one-byte write to the system volume took 11.982 s during that close.
+A timer and WindowServer queries continued to run. An app waiting on
+storage may appear frozen even when the scheduler is still running.
+Moving the prefix alone does not control where Wine creates this file.
+
+Patch `0061` follows `0048` in the macOS build. It recognizes the unnamed,
+pagefile-backed 2 TiB executable reservation and starts its backing file
+at 64 MiB. As the client registers each view, the server extends the file
+to cover the highest offset seen, rounded up to a 64 MiB boundary. The
+Windows section size, access permissions and committed ranges are unchanged.
+A view near the end of the reservation can still require a large file.
+The RAM mapping option continues to select the backing directory.
+
+On an Intel Mac running macOS 15.8.3, two patched Altium 26.12.2 shutdowns
+with the same LimeSDR board used 192 MiB logical files on the system volume.
+The file closes took 30 and 44 ms. The longest independent writes were
+0.4 and 10 ms. These timings measure the file close and the independent
+write, not overall editor shutdown. The unpatched RAM disk path also
+closed quickly in one trial (28 ms). See the [section probe](../diagnostics/README.md#coreclr-section-growth-on-macos)
+for a compatibility and backing-size check.
+
 ### Altium 17
 
 The launcher selects Rosetta's JIT for AD17 on Apple Silicon. A clean comparison

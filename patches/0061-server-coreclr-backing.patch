@@ -1,0 +1,107 @@
+From: Altium-on-Wine kit
+Subject: server: grow the backing file for CoreCLR code views on demand on macOS
+
+After patch 0048. Keep the original section size, permissions, shared views
+and committed-range tracking. Avoid constructing a full 2 TiB APFS file for
+the small subset of code views normally used. No client protocol changes.
+
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -122,10 +122,17 @@
+     },
+ };
+ 
++#ifdef __APPLE__
++#define CLR_BACKING_CHUNK (64 * 1024 * 1024)
++#endif
++
+ struct mapping
+ {
+     struct object        obj;        /* object header */
+     mem_size_t           size;       /* mapping size */
++#ifdef __APPLE__
++    file_pos_t           backing_size; /* current length of a lazily grown anonymous section, or zero */
++#endif
+     unsigned int         flags;      /* SEC_* flags */
+     struct fd           *fd;         /* fd for mapped file */
+     struct pe_image_info image;      /* image info (for PE image mapping) */
+@@ -143,6 +150,9 @@
+     unsigned int flags;
+     unsigned int file_access;
+     struct fd   *fd;
++#ifdef __APPLE__
++    bool         lazy_backing;
++#endif
+ };
+ 
+ static void mapping_dump( struct object *obj, int verbose );
+@@ -1102,6 +1112,9 @@
+     int unix_fd;
+     struct stat st;
+ 
++#ifdef __APPLE__
++    mapping->backing_size = 0;
++#endif
+     mapping->size        = data->size;
+     mapping->flags       = data->flags;
+     mapping->fd          = NULL;
+@@ -1168,7 +1181,19 @@
+         }
+         if ((data->flags & SEC_RESERVE) && !(mapping->committed = create_ranges())) return false;
+         mapping->size = round_size( mapping->size, page_mask );
+-        if ((unix_fd = create_temp_file( mapping->size )) == -1) goto error;
++#ifdef __APPLE__
++        /* 64-bit CoreCLR reserves a 2 TiB section for executable code. Closing a
++         * sparse APFS file that large can block unrelated writes for seconds.
++         * Keep the full Windows size and grow the file as views are registered. */
++        if (data->lazy_backing)
++        {
++            mapping->backing_size = CLR_BACKING_CHUNK;
++            unix_fd = create_temp_file( mapping->backing_size );
++        }
++        else
++#endif
++            unix_fd = create_temp_file( mapping->size );
++        if (unix_fd == -1) goto error;
+         if (!(mapping->fd = create_anonymous_fd( &mapping_fd_ops, unix_fd, &mapping->obj,
+                                                  FILE_SYNCHRONOUS_IO_NONALERT ))) goto error;
+         allow_fd_caching( mapping->fd );
+@@ -1555,6 +1580,13 @@
+         data.fd = get_obj_fd( (struct object *)file );
+     }
+ 
++#ifdef __APPLE__
++    /* Match only the unnamed, pagefile-backed, executable reservation used by
++     * 64-bit CoreCLR. Real files and ordinary sections keep their usual path. */
++    data.lazy_backing = !data.fd && !params.name.len && data.flags == SEC_RESERVE &&
++                        data.size == (2ULL << 40) && (req->access & SECTION_MAP_EXECUTE) &&
++                        data.file_access == (FILE_READ_DATA | FILE_WRITE_DATA);
++#endif
+     reply->handle = create_named_obj_handle( current->process, &params );
+ 
+     if (file) release_object( file );
+@@ -1659,6 +1691,24 @@
+         goto done;
+     }
+ 
++#ifdef __APPLE__
++    /* Darwin permits mmap past EOF. The client registers each view before
++     * returning it to the caller. Serialize extensions here in wineserver,
++     * never truncate an existing view, and fail the map if growth fails. */
++    if (mapping->backing_size && req->start + req->size > mapping->backing_size)
++    {
++        file_pos_t end = round_size( req->start + req->size, CLR_BACKING_CHUNK - 1 );
++
++        /* Offsets were validated above. The section is an exact multiple of the chunk. */
++        if (ftruncate( get_unix_fd( mapping->fd ), end ) == -1)
++        {
++            file_set_error();
++            goto done;
++        }
++        mapping->backing_size = end;
++    }
++#endif
++
+     if ((view = mem_alloc( sizeof(*view) )))
+     {
+         view->base      = req->base;

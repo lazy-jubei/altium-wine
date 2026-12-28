@@ -303,3 +303,31 @@ must not run again against the previous display session.
 On an Apple M4 Mac, stock and patched Wine Staging 11.16 in Retina mode captured the 325 × 105 Win32 popup as a 326 × 106 macOS image. The rightmost column and bottom row were opaque white, although the actual Win32 border was dark. A 326 × 106 Win32 popup had no extra pixels. A window region covering the complete 325 × 105 Win32 rectangle kept its dark border and made the extra pixels transparent. With Wine Retina mode off at 96 DPI, the odd and even popups both rendered without a white edge. The fixture uses no shadow windows or Altium code.
 
 Wine's Mac driver tracks both the requested fractional frame and the frame returned by AppKit. A separate AppKit check requested a 162.5 × 52.5 point borderless window and read back 163 × 53 points at 2× backing scale. That matches the 326 × 106 pixel macOS capture and accounts for the padding beyond the 325 × 105 pixel Win32 drawing surface. Patch 0054 masks the extra native pixels on borderless Retina windows and preserves the complete Win32 frame. Compare the patched and unpatched captures to check that only the padding changes. The fixture also checks even dimensions, application-supplied regions, and a resize from odd to even dimensions.
+
+## CoreCLR section growth on macOS
+
+Build the 64-bit probe and run it against a test prefix with the newly built
+server. Use a fresh server for each build. An already running server keeps its
+old code when a different Wine binary starts a client.
+
+```sh
+x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror coreclr-section.c -o coreclr-section.exe
+WINEPREFIX="$test_prefix" "$wine_bin/wine" "$PWD/coreclr-section.exe" --hold
+```
+
+Set `test_prefix` to the absolute test prefix and `wine_bin` to the Wine
+directory containing both `wine` and `wineserver`. During the ten-second
+hold, check the test server in another terminal on the same Mac.
+
+```sh
+server_pid=$(/usr/sbin/lsof -a -u "$USER" -c wineserver -t "$test_prefix")
+/usr/sbin/lsof -nP -p "$server_pid" | grep -E '5435817984|2199023255552'
+```
+
+Patch 0061 should show a 5,435,817,984-byte backing file (5 GiB plus one
+64 MiB chunk) instead of 2,199,023,255,552 bytes. Check the host size as
+well as the exit status. Both servers should pass the Windows checks for
+the original 2 TiB section size, separate writable and executable views,
+high offsets, bounds and view lifetime after the section handle closes.
+Omit `--hold` to run only the Windows checks. This small fixture checks
+mapping behavior. It does not reproduce the load of a full editor shutdown.

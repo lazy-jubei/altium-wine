@@ -85,6 +85,9 @@ Graphics by marking the bitmap produced by `DrawIconEx` as premultiplied.
 canvases when several switches occur before the replacement paints.
 `0060` preserves client-drawn title bars when maximized on macOS and clips
 the non-client resize border.
+`0061` follows `0048` and grows the temporary file for the 64-bit CoreCLR
+code reservation on demand in the macOS server. It needs no client changes.
+See [the shutdown measurements](technical-notes.md#altium-26-shutdown-on-macos).
 `wow64cpu.dll` and `user32.dll` are transformed from the checksum-pinned stock
 bundle by two Python patchers in `patches/`. The server is compiled from source. No other stock modules are
 distributed in this repository's module archive.
