@@ -59,6 +59,7 @@ Environment variables:
 | `ALTIUM_WINE_DOCK_APP=0` | Starts Altium from the plain Wine program instead of its own app (see Dock icon). |
 | `AD26_CEF_FALLBACK=0` | Lets Altium 26 initialize its own browser preference for the selected installation. |
 | `AD26_CEF_SOFTWARE_RENDERING=0` | Lets AD26's Home Page browser try Chromium's GPU path (it crashes under Wine). |
+| `AD26_PARALLEL_MODELS=0` | Leaves the loading of embedded 3D models to Altium 26 (see below). |
 | `WINE_D2D_LAZY_STATE=0` | Turns off the Direct2D state-caching part of patch 0003. |
 
 ## Wine patches and settings
@@ -197,6 +198,45 @@ Altium 26.10.1, measured with MoltenVK frame statistics on an M4:
 - **Speed over sharpness:** set `"RetinaMode"="n"` and `"LogPixels"=dword:00000060` in `extra.reg`, then run `setup`.
 - **Debug logging** is errors-only by default. For a traced run: `ALTIUM_WINEDEBUG="+timestamp,+pid,+tid,+seh,+loaddll" bash altium-wine.sh run`.
 - **Measuring:** run `MVK_CONFIG_PERFORMANCE_TRACKING=1 MVK_CONFIG_PERFORMANCE_LOGGING_FRAME_COUNT=30 MVK_CONFIG_LOG_LEVEL=3 bash altium-wine.sh run`, then grep the log for `avg FPS`. DXVK's HUD doesn't render on MoltenVK.
+
+### Embedded 3D models in Altium 26
+
+While a board opens, Altium's model cache reads each embedded model four times,
+unpacking it again each time: for a checksum, a second checksum and an MD5 of the
+part from `DATA;` on, and to pack it again. It does this for one model after
+another on one core. `tools/ad26-models.c` reads the packed models first, unpacks
+each one once on a worker thread, and hands the cache the same values with the
+packed bytes from the file.
+
+The launcher starts `ad26-models-loader.exe`, which loads `ad26-models.dll` into
+`X2.EXE` and ends. The helper only changes code in memory. It first compares 20
+functions of `Advpcb.dll` and `Altium.PCB.DataModel.dll` with those of Altium
+26.12.2; with any other version or a changed library it does nothing. Damaged
+and unusual models go through Altium's own code. It is used on macOS only.
+
+Measured with Altium 26.12.2 on an Intel Mac with 24 threads. The large board is
+LimeSDR-USB with 264 enlarged synthetic models (76 MB packed, 280 MB unpacked).
+Opening time runs from starting Altium to the board's window, alternating runs:
+
+| | Altium | With the helper |
+|---|---|---|
+| Large board, model step | 12.0, 12.3, 13.4 s | 1.7, 1.7, 2.0 s |
+| Large board, start to board | 40.2, 43.7, 43.8, 45.0, 45.4 s | 27.0, 30.9, 36.7 s |
+| LimeSDR-USB (100 models, 36 MB), model step | 1.0 s | 0.15 s |
+
+LimeSDR-USB as a whole opened in 24 to 36 s either way, so a board with few models
+gains nothing noticeable. Memory after opening was the same. While a board opens,
+its packed models are held in memory a second time.
+
+`AD26_PARALLEL_MODELS=check` does the work both ways and compares every value and
+the stored models; it found no differences on these boards, on one with unusual
+model files, or after saving and reopening. A board saved with the helper had the
+same 471 model records and contents as one saved without it. `time` only measures
+Altium's own loop. Results are in `logs/*-models.log`. Set the variable for one
+run or in `config.local.sh`.
+
+A model whose packed data is damaged makes Altium 26.12.2 loop forever under Wine
+while opening the board, with or without the helper.
 
 ### Altium 26 shutdown on macOS
 
@@ -504,6 +544,7 @@ The binary patchers check the exact bytes they patch and refuse any other Wine b
 - `build-patched-wine.sh`: builds `~/AltiumWine/wine-patched`
 - `patches/`: the Wine source patches (`0000`, `0002`–`0004`) and the binary patchers (`*.py`). `0001-dwmapi-…` is an unused experiment, not built.
 - `extra.reg`: registry settings imported by `setup`
+- `tools/ad26-models.c`, `tools/ad26-models-loader.c`: 3D model helper for Altium 26; `tools/build-ad26-models.sh` builds it, also as part of `build-patched-wine.sh`
 - `tools/exe-icon.py`: extracts Altium's icon for the launcher
 - `logs/`: per-run logs; start with `LATEST-summary.txt`
 
@@ -513,6 +554,7 @@ The binary patchers check the exact bytes they patch and refuse any other Wine b
 - **Wine:** LGPL 2.1+. Existing Wine and Wine Staging copyrights are retained; see [NOTICE](../NOTICE).
 - **Redistribution:** releases include the kit patches, Wine 11.16 source and Wine Staging 11.16 patchset. Build details and upstream source checksums are in [docs/wine-sources.md](wine-sources.md).
 - **DXVK:** zlib license.
+- **zlib** (part of `ad26-models.dll`, from the Wine source): zlib license; see [NOTICE](../NOTICE).
 - **Altium Designer and its installer:** not redistributable. Each user needs their own copy and license.
 ### AD17 schematic panning
 

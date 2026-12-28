@@ -80,6 +80,11 @@ AD26_CEF_FALLBACK="${AD26_CEF_FALLBACK:-1}"
 # crashes under Wine and the page stayed blank. Set to 0 to test Chromium's GPU path.
 AD26_CEF_SOFTWARE_RENDERING="${AD26_CEF_SOFTWARE_RENDERING:-1}"
 
+# Prepare the 3D models of a board on all processor cores while AD26 opens it. Altium's own
+# code is used for libraries the helper doesn't know. 0: off; check: do both and compare;
+# time: only measure Altium. Results are in logs/*-models.log.
+AD26_PARALLEL_MODELS="${AD26_PARALLEL_MODELS:-1}"
+
 # Reuse primitive geometry and batch solid Direct2D draws in source order.
 # The release includes an optional DXMT renderer for Altium 26 on Intel Macs.
 AD26_RENDERER="${AD26_RENDERER:-dxvk}"

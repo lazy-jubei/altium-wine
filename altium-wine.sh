@@ -359,7 +359,7 @@ stop_idle_editor_prefix() {
     [ -n "$tasks" ] || return 0
     # Leave the prefix running when it contains another editor, an installer,
     # or an independently opened tool such as regedit.
-    local background='^"(services|winedevice|svchost|plugplay|rpcss|explorer|conhost|start|tasklist|microsoftedgeupdate|altiumms|altium-ui-ready|cefsharp\.browsersubprocess|msedgewebview2|winedbg)\.exe",'
+    local background='^"(services|winedevice|svchost|plugplay|rpcss|explorer|conhost|start|tasklist|microsoftedgeupdate|altiumms|altium-ui-ready|ad26-models-loader|cefsharp\.browsersubprocess|msedgewebview2|winedbg)\.exe",'
     if printf '%s\n' "$tasks" | grep -qiEv "$background"; then
         return 0
     fi
@@ -930,6 +930,20 @@ configure_ad26_browser() {
         warn "Couldn't set the browser default. To use CefSharp, turn off System.UseWebView2 in Altium's Advanced Settings."
 }
 
+# Prepare a board's embedded 3D models on all cores (tools/ad26-models.c). The loader waits
+# for X2.EXE and ends. The helper leaves Altium libraries it doesn't know unchanged.
+start_model_helper() {
+    local mode="${AD26_PARALLEL_MODELS:-1}" loader="$WINE_BIN_DIR/ad26-models-loader.exe" library log
+    export ALTIUM_PARALLEL_MODELS="$mode"
+    [ "$mode" != 0 ] || return 0
+    [ -f "$loader" ] && [ -f "$WINE_BIN_DIR/ad26-models.dll" ] || return 0
+    log="$LOG_DIR/$TS-models.log"
+    library="$(WINEDEBUG=-all "$WINE" winepath -w "$WINE_BIN_DIR/ad26-models.dll" 2>/dev/null)" &&
+        ALTIUM_PARALLEL_MODELS_LOG="$(WINEDEBUG=-all "$WINE" winepath -w "$log" 2>/dev/null)" || return 0
+    export ALTIUM_PARALLEL_MODELS_LOG
+    WINEDEBUG=-all "$WINE" "$loader" "$library" </dev/null >> "$log" 2>&1 &
+}
+
 # Only this script may hold the run lock. Wine services, which can outlive Altium, must
 # not inherit it, or Altium can't open again until they end. bash 3.2 gives background
 # jobs a hidden copy of a descriptor that a redirection on a command closes, so a small
@@ -1067,6 +1081,7 @@ run_editor() {
     done
     prepare_editor_app "$exe"
     rm -f "$WORK_ROOT/.altium-stopped"
+    case "$exe" in *X2.EXE|*x2.exe) start_model_helper ;; esac
     local started=$SECONDS rc=0
     if [ "${#windows_args[@]}" -eq 0 ]; then
         launch_logged altium "$(dirname "$exe")" "$wine_exe" || rc=$?
