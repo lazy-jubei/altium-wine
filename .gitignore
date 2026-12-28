@@ -28,3 +28,4 @@ tools/VaultDpiFix/obj/
 
 /diagnostics/VaultCodecCheck/bin/
 /diagnostics/VaultCodecCheck/obj/
+!tools/app/signed-app.tar.gz

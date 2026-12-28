@@ -667,7 +667,11 @@ looks_installed() {  # looks_installed ROOT: something this kit installed is the
 launcher_root() {  # launcher_root APP: the installation folder an Altium launcher app opens
     local script="$1/Contents/MacOS/altium-wine-launcher" value
     [ ! -L "$1" ] && [ -f "$script" ] || return 1
-    value="$(sed -n 's/^export ALTIUM_WINE_ROOT=//p' "$script" | head -n 1)"
+    if [ -f "$1/Contents/Resources/altium-wine-signed" ]; then
+        value="$(/usr/bin/xattr -p local.altium-wine.root "$1" 2>/dev/null)"
+    else
+        value="$(sed -n 's/^export ALTIUM_WINE_ROOT=//p' "$script" | head -n 1)"
+    fi
     # Install paths have no spaces or quotes, so printf %q wrote them unchanged.
     case "$value" in /*) ;; *) return 1 ;; esac
     case "$value" in *[\\\'\"\$\`]*) return 1 ;; esac

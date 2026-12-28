@@ -770,6 +770,10 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
         if [ -n "${metal_init:-}" ]; then
             export DYLD_INSERT_LIBRARIES="$metal_init${DYLD_INSERT_LIBRARIES:+:$DYLD_INSERT_LIBRARIES}"
         fi
+        if [ "$label" = altium ] && [ -n "$EDITOR_ARGV0" ]; then
+            export VK_DRIVER_FILES="${VK_DRIVER_FILES:-$WORK_ROOT/runtimes.noindex/MoltenVK_icd.json}"
+            exec -a "$EDITOR_ARGV0" "$EDITOR_LOADER" "$@"
+        fi
         [ "$label" != altium ] || [ -z "$EDITOR_LOADER" ] || exec "$EDITOR_LOADER" "$@"
         exec "$WINE" "$@"
     ) >> "$log" 2>&1 &
@@ -1257,6 +1261,10 @@ LAUNCHER_NAME="Altium Designer"
 
 launcher_matches_root() {
     local script="$1/Contents/MacOS/altium-wine-launcher"
+    if [ ! -L "$1" ] && [ -f "$1/Contents/Resources/altium-wine-signed" ]; then
+        [ "$(/usr/bin/xattr -p local.altium-wine.root "$1" 2>/dev/null)" = "$WORK_ROOT" ]
+        return
+    fi
     [ ! -L "$1" ] && [ -f "$script" ] &&
         grep -qxF "export ALTIUM_WINE_ROOT=$(printf %q "$WORK_ROOT")" "$script"
 }
@@ -1296,38 +1304,7 @@ launcher_script() {  # launcher_script KIT: the program that an Altium app runs 
     # The kit runs Altium as the app that was opened, so the Dock shows one icon.
     echo 'export ALTIUM_WINE_APP="$(cd "$(dirname "$0")/../.." && pwd -P)"'
     printf 'KIT=%q\n' "$1"
-    cat <<'EOF'
-if [ ! -f "$KIT/altium-wine.sh" ]; then
-    osascript -e "display alert \"Altium Designer\" message \"The kit is missing: $KIT\""
-    exit 1
-fi
-# The shortcut has no windows. Let Launch Services retire it immediately
-# while the detached script manages the editor and its Wine session.
-log_dir="$HOME/Library/Logs/AltiumWine"
-if ! mkdir -p "$log_dir"; then
-    /usr/bin/osascript -e 'display alert "Altium Designer" message "Could not create the launcher log folder."'
-    exit 1
-fi
-umask 077
-log="$(mktemp "$log_dir/launcher.XXXXXXXX")" || exit 1
-/usr/bin/nohup /bin/bash -c '
-    kit=$1
-    log=$2
-    shift 2
-    /bin/bash "$kit/altium-wine.sh" run "$@"
-    status=$?
-    # 128 and up: the kit was stopped on purpose.
-    if [ "$status" -ne 0 ] && [ "$status" -lt 128 ]; then
-        /usr/bin/osascript -e "on run argv" \
-            -e "display alert \"Altium Designer could not start\" message (\"Open this log for details:\" & return & item 1 of argv)" \
-            -e "end run" "$log"
-    else
-        # The kit writes its own per-session logs after initialization.
-        rm -f -- "$log"
-    fi
-    exit "$status"
-' altium-launch "$KIT" "$log" "$@" </dev/null >>"$log" 2>&1 &
-EOF
+    sed -n '/^if \[ ! -f "\$KIT\/altium-wine.sh" \]/,$p' "$KIT_DIR/tools/app/altium-wine-launcher"
 }
 
 # The app that a running Altium belongs to. Wine on its own runs Altium from a bare "wine"
@@ -1337,8 +1314,9 @@ EOF
 # whether or not it's running. The app is the one that was opened, or else the launcher in
 # Applications, so there's a single icon.
 EDITOR_LOADER=""   # the loader that starts Altium; empty: plain $WINE
+EDITOR_ARGV0=""    # Wine's own loader, when EDITOR_LOADER is the one in the signed app
 prepare_editor_app() {  # prepare_editor_app EXE
-    EDITOR_LOADER=""
+    EDITOR_LOADER="" EDITOR_ARGV0=""
     [ "${ALTIUM_WINE_DOCK_APP:-1}" = 1 ] || return 0
     local exe="$1" wine_dir unix_dir loader name candidate app="" id binary=wine managed="" managed_app=""
     wine_dir="$(dirname "$WINE_BIN_DIR")"
@@ -1366,7 +1344,13 @@ prepare_editor_app() {  # prepare_editor_app EXE
     [ -n "$app" ] || app="${managed_app:-$WORK_ROOT/runtimes.noindex/$name.app}"
     [ "$app" != "$managed_app" ] || binary="$(basename "$managed")"
     id="$(app_bundle_id "$app")" || id="local.altium-wine.runtime.$(echo "$WORK_ROOT" | shasum | cut -c1-8)"
-    if ! build_editor_app "$exe" "$app" "$id" "$name" "$binary" "$loader" "$wine_dir"; then
+    if install_signed_app "$exe" "$app" "$name" "$binary" "$loader"; then
+        # The signed app has no links to this Wine, so tell its loader and Vulkan where it is.
+        EDITOR_ARGV0="$unix_dir/wine"
+        mkdir -p "$WORK_ROOT/runtimes.noindex" &&
+            printf '{"file_format_version": "1.0.0", "ICD": {"library_path": "%s", "api_version": "1.4.0", "is_portability_driver": true}}\n' \
+                "$wine_dir/lib/libMoltenVK.dylib" > "$WORK_ROOT/runtimes.noindex/MoltenVK_icd.json"
+    elif ! build_editor_app "$exe" "$app" "$id" "$name" "$binary" "$loader" "$wine_dir"; then
         warn "Couldn't prepare the app for Altium's Dock icon, so the Dock shows Altium as a separate Wine icon."
         return 0
     fi
@@ -1393,6 +1377,45 @@ sign_app() {  # sign_app IDENTITY ARGS...; ad hoc if the certificate can't be us
         /usr/bin/perl -e 'alarm 20; exec @ARGV' /usr/bin/codesign --force --timestamp=none --sign "$identity" "$@" 2>/dev/null && return 0
     fi
     /usr/bin/codesign --force --sign - "$@" 2>/dev/null
+}
+
+# A release contains the app already signed, so macOS keeps its answers (file access and so on)
+# after updates, on every Mac. Nothing inside it may change: the folders are attributes, and
+# Altium's icon, which can't be shipped, is set the way Finder does it.
+install_signed_app() {  # install_signed_app EXE APP NAME BINARY LOADER; keeps a current one
+    local exe="$1" app="$2" name="$3" binary="$4" loader="$5"
+    local archive="$KIT_DIR/tools/app/signed-app.tar.gz" kit new="" ready stamp icon
+    [ "${ALTIUM_WINE_SIGNED_APP:-1}" = 1 ] && [ "$name" = "$LAUNCHER_NAME" ] && [ "$binary" = wine ] &&
+        [ -f "$archive" ] && [ -f "$archive.loader-sha256" ] || return 1
+    # It was made from the loader of one Wine build.
+    [ "$(shasum -a 256 < "$loader" | cut -d' ' -f1)" = "$(cat "$archive.loader-sha256")" ] || return 1
+    kit="$(launcher_kit)"
+    stamp="$(shasum -a 256 < "$archive" | cut -d' ' -f1)"
+    if [ "$(/usr/bin/xattr -p local.altium-wine.stamp "$app" 2>/dev/null)" = "$stamp $kit" ] &&
+       launcher_matches_root "$app" && /usr/bin/codesign --verify "$app" 2>/dev/null; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$app")" && new="$(mktemp -d "$(dirname "$app")/.altium-app.XXXXXXXX")" || return 1
+    ready="$new/$name.app"; icon="$new/icon.icns"
+    if tar -xzf "$archive" -C "$new" && /usr/bin/codesign --verify "$ready" 2>/dev/null; then
+        cp "$app/Contents/Resources/AppIcon.icns" "$icon" 2>/dev/null || altium_icns "$exe" "$icon" || rm -f "$icon"
+        [ ! -f "$icon" ] || /usr/bin/osascript -l JavaScript -e 'function run(a) {
+            ObjC.import("AppKit"); const i = $.NSImage.alloc.initWithContentsOfFile(a[0]);
+            return $.NSWorkspace.sharedWorkspace.setIconForFileOptions(i, a[1], 0); }' \
+            "$icon" "$ready" >/dev/null 2>&1 || true
+        if /usr/bin/xattr -w local.altium-wine.root "$WORK_ROOT" "$ready" &&
+           /usr/bin/xattr -w local.altium-wine.kit "$kit" "$ready" &&
+           /usr/bin/xattr -w local.altium-wine.stamp "$stamp $kit" "$ready" &&
+           /usr/bin/codesign --verify "$ready" 2>/dev/null &&
+           rm -rf "$app" && mv "$ready" "$app"; then
+            rm -rf "$new"
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+                -f "$app" 2>/dev/null
+            return 0
+        fi
+    fi
+    rm -rf "$new"
+    return 1
 }
 
 build_editor_app() {  # build_editor_app EXE APP ID NAME BINARY LOADER WINE_DIR; keeps a current one

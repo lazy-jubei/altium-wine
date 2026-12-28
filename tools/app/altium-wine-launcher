@@ -1,0 +1,41 @@
+#!/bin/bash
+# The main program of the signed Altium app (tools/build-signed-app.sh). It is the same on every
+# Mac: the folders are stored as attributes on the app, outside its signature.
+export ALTIUM_WINE_APP="$(cd "$(dirname "$0")/../.." && pwd -P)"
+export ALTIUM_WINE_ROOT="$(/usr/bin/xattr -p local.altium-wine.root "$ALTIUM_WINE_APP" 2>/dev/null)"
+export ALTIUM_WINE_LAUNCHER=1
+KIT="$(/usr/bin/xattr -p local.altium-wine.kit "$ALTIUM_WINE_APP" 2>/dev/null)"
+if [ -z "$ALTIUM_WINE_ROOT" ] || [ -z "$KIT" ]; then
+    # Some ways of copying an app drop its attributes.
+    ALTIUM_WINE_ROOT="$HOME/AltiumWine"; KIT="$ALTIUM_WINE_ROOT/kit"
+fi
+if [ ! -f "$KIT/altium-wine.sh" ]; then
+    osascript -e "display alert \"Altium Designer\" message \"The kit is missing: $KIT\""
+    exit 1
+fi
+# The shortcut has no windows. Let Launch Services retire it immediately
+# while the detached script manages the editor and its Wine session.
+log_dir="$HOME/Library/Logs/AltiumWine"
+if ! mkdir -p "$log_dir"; then
+    /usr/bin/osascript -e 'display alert "Altium Designer" message "Could not create the launcher log folder."'
+    exit 1
+fi
+umask 077
+log="$(mktemp "$log_dir/launcher.XXXXXXXX")" || exit 1
+/usr/bin/nohup /bin/bash -c '
+    kit=$1
+    log=$2
+    shift 2
+    /bin/bash "$kit/altium-wine.sh" run "$@"
+    status=$?
+    # 128 and up: the kit was stopped on purpose.
+    if [ "$status" -ne 0 ] && [ "$status" -lt 128 ]; then
+        /usr/bin/osascript -e "on run argv" \
+            -e "display alert \"Altium Designer could not start\" message (\"Open this log for details:\" & return & item 1 of argv)" \
+            -e "end run" "$log"
+    else
+        # The kit writes its own per-session logs after initialization.
+        rm -f -- "$log"
+    fi
+    exit "$status"
+' altium-launch "$KIT" "$log" "$@" </dev/null >>"$log" 2>&1 &

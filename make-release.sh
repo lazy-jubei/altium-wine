@@ -50,6 +50,15 @@ done
 ( cd "$AD26_DXVK" && shasum -a 256 d3d11.dll d3d10core.dll | cmp -s - SHA256SUMS ) \
     || { echo "DXVK checksums in $AD26_DXVK don't match" >&2; exit 1; }
 
+# The app that setup installs is signed once, here, so users never handle a certificate.
+APP_TGZ="$KIT_DIR/tools/app/signed-app.tar.gz"
+APP_CHECK="$(mktemp -d)"
+{ [ -s "$APP_TGZ" ] && [ -s "$APP_TGZ.loader-sha256" ] && tar -xzf "$APP_TGZ" -C "$APP_CHECK" &&
+    codesign --verify --strict "$APP_CHECK/Altium Designer.app" &&
+    codesign -d -r- "$APP_CHECK/Altium Designer.app" 2>&1 | grep -qi 25C1F34C598BB5E88893816DE78E7FB382F6D8FF &&
+    cmp -s "$KIT_DIR/tools/app/altium-wine-launcher" "$APP_CHECK/Altium Designer.app/Contents/MacOS/altium-wine-launcher"; } \
+    || { echo "tools/app/signed-app.tar.gz is missing or out of date (run tools/build-signed-app.sh)" >&2; exit 1; }
+
 mkdir -p "$OUT"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT

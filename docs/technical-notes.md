@@ -839,3 +839,17 @@ repeat setup using a temporary prefix and an already installed runner:
 python3 diagnostics/linux-setup-repeat-check.py \
   ~/AltiumWineLinux/runners/wine-11.22-staging-amd64-wow64
 ```
+
+## The signed Altium app
+
+macOS ties its answers (file access, local network and so on) to an app's identifier and
+signature. An app built and ad hoc signed on each Mac gets a new signature with every change, so
+macOS asks again after updates. Releases therefore contain `tools/app/signed-app.tar.gz`, made once
+by `tools/build-signed-app.sh` with the maintainer's own certificate. The key isn't part of the repo
+or a release. It is not an Apple Developer ID, and it doesn't vouch for the app to Gatekeeper.
+
+Nothing inside the app may change after signing. The installation and kit folders are extended
+attributes on the app, Altium's icon is set the way Finder sets a custom icon, Wine's loader finds
+Wine through its `argv[0]`, and Vulkan's driver file is named by `VK_DRIVER_FILES`. Altium 17, another
+Wine build or `ALTIUM_WINE_SIGNED_APP=0` use an app built on the Mac, as before; that one is signed
+with a certificate named "Altium and CircuitMaker on Wine (local)" if the keychain has it.
