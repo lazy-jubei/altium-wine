@@ -60,16 +60,18 @@ Environment variables:
 | `AD26_CEF_FALLBACK=0` | Lets Altium 26 initialize its own browser preference for the selected installation. |
 | `AD26_CEF_SOFTWARE_RENDERING=0` | Lets AD26's Home Page browser try Chromium's GPU path (it crashes under Wine). |
 | `AD26_PARALLEL_MODELS=0` | Leaves the loading of embedded 3D models to Altium 26 (see below). |
+| `DOTNET_TieredPGO=1` | Uses .NET's default way of compiling in Altium 26 (see below). |
 | `WINE_D2D_LAZY_STATE=0` | Turns off the Direct2D state-caching part of patch 0003. |
 
 ## Wine patches and settings
 
 ### Wine fixes (`~/AltiumWine/wine-patched`)
 
-`build-patched-wine.sh` copies the stock bundle and changes seventeen files. Everything else stays byte-identical to the tested Gcenx build.
+`build-patched-wine.sh` copies the stock bundle and changes nineteen files. Everything else stays byte-identical to the tested Gcenx build.
 
 | Problem | Fix | File changed |
 |---|---|---|
+| Boards open slowly. Wine read compound files, which hold Altium's documents, 512 bytes at a time, with a seek for each piece. | `patches/0062-ole32-larger-reads.patch`: reads neighboring sectors together and serves small reads from a 64 KiB window while nobody else can write to the file. | `ole32.dll` (64- and 32-bit) |
 | Installer crashes after about 5 s (`exception outside of stack limits`, `wow64cpu+0x1135`, exit 40). Rosetta 2 runs Wine's 64-bit syscall entry in 32-bit mode after Delphi writes code into an already-executed page. | `patches/wow64cpu-rosetta-trampoline.py`: both 32→64-bit thunks go through a trampoline that detects the CPU mode and retries the switch. | `wow64cpu.dll` (binary patch) |
 | Altium Designer 17 (32-bit `DXP.EXE`) crashes about 40 s in with "Exception frame is not in stack limits", at an address whose low half is a 32-bit return address. Its startup walks the global atom table with about 16,000 syscalls; eventually Rosetta doesn't switch back to 32-bit mode on the `ljmp` that returns from a syscall, and the first 32-bit `ret` pops 8 bytes. | Same patcher: the two return-to-32-bit sites build an `iretq` frame and return with `iretq`, as wow64cpu's full-context return already does. A mode-detecting 32-bit landing pad doesn't work: Rosetta faults on a far transfer into 32-bit mode at a page that also holds 64-bit code. | `wow64cpu.dll` (binary patch) |
 | Altium Designer 17 crashes at startup: "Access violation … in module 'IntegratedLibrary.DLL' … Failed to initialize application". Its library server (Delphi ADO components) sets `Command.CommandTimeout`, reads `Parameter.NumericScale`/`Precision`, sets `Command.Prepared`; each was a Wine stub returning E_NOTIMPL, Delphi raised, the server's cleanup freed an object that later code still used. | `patches/0006-msado15-command-parameter-properties.patch`: those and the other simple Command/Parameter properties are now stored values, and `Parameters.Item` works by index or name. | `msado15.dll` (64- and 32-bit) |
@@ -209,7 +211,7 @@ each one once on a worker thread, and hands the cache the same values with the
 packed bytes from the file.
 
 The launcher starts `ad26-models-loader.exe`, which loads `ad26-models.dll` into
-`X2.EXE` and ends. The helper only changes code in memory. It first compares 20
+`X2.EXE` and ends. The helper only changes code in memory. It first compares 28
 functions of `Advpcb.dll` and `Altium.PCB.DataModel.dll` with those of Altium
 26.12.2; with any other version or a changed library it does nothing. Damaged
 and unusual models go through Altium's own code. It is used on macOS only.
@@ -237,6 +239,57 @@ run or in `config.local.sh`.
 
 A model whose packed data is damaged makes Altium 26.12.2 loop forever under Wine
 while opening the board, with or without the helper.
+
+### Opening boards in Altium 26
+
+Three more changes shorten opening. Patch `0062` is in Wine's `ole32.dll` and works
+for every Altium version: compound files were read one 512-byte sector at a time,
+each with its own seek, about 340,000 times for the large board above. It reads
+neighboring sectors together and serves small reads from a 64 KiB window while
+nobody else can write to the file.
+
+The model helper also
+
+- gives Altium the packed models it has read already, instead of reading them again;
+- lowers the buffer for each cached mesh from 10 MB to 256 KB (Wine touches every
+  page of a buffer before it reads a file);
+- invalidates the window once at the start and once at the end of building a 3D
+  scene, instead of once per primitive (93,123 times on LimeSDR-USB).
+
+These parts follow `AD26_PARALLEL_MODELS` and the same check for known libraries.
+
+The launcher also sets `DOTNET_TieredPGO=0` for Altium 26. .NET then compiles
+code that is used often once, without first adding instrumentation to profile it.
+In a long session some .NET code can run a little slower; that wasn't measured.
+Set `DOTNET_TieredPGO=1` in the environment to get .NET's default back.
+
+Time to open a board in an Altium that is already running, in four alternating
+rounds with other programs running (mean, range):
+
+| | Large board | LimeSDR-USB |
+|---|---|---|
+| With the parallel model step only | 18.2 s (17.0–19.4) | 9.4 s (8.6–10.1) |
+| and patch 0062 | 16.0 s (15.3–16.6) | 8.8 s (8.5–9.0) |
+| and the other helper changes | 13.3 s (12.4–14.0) | 7.4 s (6.8–8.2) |
+| and `DOTNET_TieredPGO=0` | 12.9 s (11.9–13.3) | 6.9 s (6.6–7.2) |
+
+The last row varies most. In a separate balanced series of eight runs the .NET
+setting alone took the large board from 13.9 s (13.7–14.1) to 12.0 s (11.7–12.4).
+
+The large board was opened, edited (a via moved, a component deleted), saved and
+reopened with everything on, with `check`, and twice with everything off and the
+stock `ole32.dll`. `check` found no differences. The saved files had the same
+streams and sizes, and differed only in the time, in identifiers that Altium
+generates again each time, as two files saved with everything off do. In two of
+the files saved with the changes, two of the four groups of letter shapes were
+also stored in the other order, with the same contents. The 2D pictures were identical pixel by pixel. The 3D pictures differed
+in about 1% of the pixels, also between the two runs with everything off.
+
+Starting Altium takes 14 to 25 s on this Mac before a board is opened, and these
+changes don't affect it. About two thirds of that is spent in thousands of short
+window, file, registry and memory calls, without a single large cause. The rest of
+opening is Altium's own single-threaded work on primitives, scene and panels, and
+starting its mesh process and .NET code for the first board.
 
 ### Altium 26 shutdown on macOS
 

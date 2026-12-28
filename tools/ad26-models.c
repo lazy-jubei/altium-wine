@@ -8,6 +8,10 @@
  * models first, unpacks each one once on a worker thread, and gives the cache
  * the same values together with the packed bytes of the board file.
  *
+ * It also removes two delays that Wine makes large: every cached mesh is read
+ * through a new 10 MB buffer, and building the scene invalidates the whole
+ * window once for each primitive.
+ *
  * Only code in memory changes, and only if every function involved is known.
  * A model that is unusual goes through Altium's own code.
  *
@@ -41,6 +45,12 @@ static const struct {
     {0, 0x44de060, 0x44de0e9, 0x4e74a39d6522446f},
     {0, 0x44ddcf0, 0x44ddf06, 0x590e84788271afd7},
     {0, 0x1a86c80, 0x1a86d62, 0xa7bcff9d7b37afa6},
+    {0, 0x37a36d0, 0x37a4e7a, 0x06bb9205aa8cf122},
+    {0, 0x37a5980, 0x37a72d3, 0x53a3399be5f67403},
+    {0, 0x37a75e0, 0x37a87d6, 0x84a8b250ccad83ac},
+    {0, 0x1c4ad90, 0x1c4ade9, 0xcdd3135289f28a34},
+    {0, 0x1c4a9d0, 0x1c4a9f2, 0x2ac4b217ca900337},
+    {0, 0x1b23d80, 0x1b23db0, 0xe853304354e06223},
     {1, 0xe97420, 0xe97588, 0x57b8925bfe869616},
     {1, 0xe92ef0, 0xe92f9f, 0xfeb0c85b8e3751ea},
     {1, 0xe92fa0, 0xe92fb7, 0xb008d70495aee6a0},
@@ -58,6 +68,8 @@ static const struct {
     {1, 0x4136e0, 0x413723, 0x20ba829338d264d1},
     {1, 0x410000, 0x41007b, 0x00f31c6ae43d2c4d},
     {1, 0x4100c0, 0x4100de, 0xfba4adfe4c91d646},
+    {1, 0xe984f0, 0xe986b0, 0xd235f7c51102b6ac},
+    {1, 0xe7b3f0, 0xe7b49b, 0x4e36550858acd97a},
 };
 #define LOAD_ALL 0x44de060u  /* (self, list): every model of the board */
 #define LOAD_ONE 0x44ddcf0u  /* (self, record, index) */
@@ -76,6 +88,14 @@ static const struct {
 #define OBJECT_CREATE 0x410000u   /* (class, 1) */
 #define OBJECT_FREE 0x4100c0u     /* (object) */
 #define MEMORY_STREAM_CLASS 0x4f7690u
+#define READ_MODEL 0x1a86c80u     /* (self, memory stream) */
+#define READ_MODEL_CALL 0x44dddb7u
+#define MESH_BUFFER 0xe98597u     /* mov dword ptr [rsp + 0x20], size */
+#define BUILD_SCENE 0x37a36d0u    /* (self, single) */
+#define BUILD_SCENE_CALL_1 0x37a6150u
+#define BUILD_SCENE_CALL_2 0x37a6347u
+#define BUILD_SCENE_CALL_3 0x37a7f60u
+#define INVALIDATE_CALL 0x1c4adb8u /* (window, erase) */
 #define FRAME_MODEL 0x88
 #define MODEL_PACKED 0x110
 #define READER_STORAGE 0x80
@@ -97,7 +117,7 @@ typedef struct {
 } Model;
 
 static Model *models;
-static int model_count, worker_count, current = -1;
+static int model_count, worker_count, current = -1, loading = -1;
 static volatile LONG next_model;
 static HANDLE workers[MAX_THREADS];
 static DWORD owner;
@@ -286,7 +306,7 @@ static DWORD WINAPI worker(void *unused) {
 }
 
 static void drop_models(void) {
-  current = -1;
+  current = loading = -1;
   if (!models)
     return;
   InterlockedExchange(&next_model, model_count);
@@ -429,13 +449,74 @@ static void load_one(uint8_t *reader, void *record, int index) {
     return;
   }
   WaitForSingleObject(models[index].done, INFINITE);
+  loading = index;
   current = models[index].ready ? index : -1;
   __try {
     original(reader, record, index);
   } __finally {
-    current = -1;
+    current = loading = -1;
     free(models[index].packed);
     models[index].packed = NULL;
+  }
+}
+
+/* Fills a TMemoryStream with the packed model, which is in memory already. */
+static void read_model(uint8_t *reader, uint8_t *stream) {
+  void (*original)(uint8_t *, uint8_t *) = (void *)PCB(READ_MODEL);
+  Model *model = loading >= 0 && models && GetCurrentThreadId() == owner
+                     ? models + loading
+                     : NULL;
+  if (!model || !model->packed) {
+    original(reader, stream);
+    return;
+  }
+  uint8_t *type = *(uint8_t **)stream;
+  if (mode == CHECK) {
+    original(reader, stream);
+    if (*(int64_t *)(stream + 16) != model->packed_size ||
+        memcmp(*(void **)(stream + 8), model->packed, model->packed_size))
+      differ("packed bytes", model->packed_size, *(int64_t *)(stream + 16));
+    return;
+  }
+  int written = (*(int (**)(void *, const void *, int))(type + 0x20))(
+      stream, model->packed, model->packed_size);
+  (*(int64_t(**)(void *, int64_t, int))(type + 0x40))(stream, 0, 0);
+  if (written != (int)model->packed_size)
+    original(reader, stream);
+}
+
+/* While a scene is built, the window is invalidated once at the start and once
+   at the end instead of once per primitive. */
+static __thread int building;
+static __thread HWND invalidated;
+static __thread unsigned repeated;
+
+static void invalidate(HWND window, char erase) {
+  if (building && !erase && window && window == invalidated) {
+    repeated++;
+    return;
+  }
+  InvalidateRect(window, NULL, erase ? TRUE : FALSE);
+  if (building && !erase && !invalidated)
+    invalidated = window;
+}
+
+static void build_scene(void *self, float value) {
+  void (*original)(void *, float) = (void *)PCB(BUILD_SCENE);
+  double start = milliseconds();
+  building++;
+  __try {
+    original(self, value);
+  } __finally {
+    if (!--building && invalidated) {
+      InvalidateRect(invalidated, NULL, FALSE);
+      invalidated = NULL;
+    }
+  }
+  if (!building && repeated) {
+    note("scene built in %.0f ms, %u repeated invalidations left out",
+         milliseconds() - start, repeated);
+    repeated = 0;
   }
 }
 
@@ -624,6 +705,14 @@ static void install(void) {
   jump(&near_pcb, PCB(LOAD_ALL) + 7);
   uint8_t *all = jump(&near_pcb, load_all);
   if (mode != TIME) {
+    static const uint32_t mesh_buffer = 0x40000;
+    write_code(DATA(MESH_BUFFER) + 4, &mesh_buffer, 4);
+    uint8_t *scene = jump(&near_pcb, build_scene);
+    redirect(PCB(BUILD_SCENE_CALL_1), 0xe8, scene);
+    redirect(PCB(BUILD_SCENE_CALL_2), 0xe8, scene);
+    redirect(PCB(BUILD_SCENE_CALL_3), 0xe8, scene);
+    redirect(PCB(INVALIDATE_CALL), 0xe8, jump(&near_pcb, invalidate));
+    redirect(PCB(READ_MODEL_CALL), 0xe8, jump(&near_pcb, read_model));
     redirect(PCB(LOAD_ONE_CALL), 0xe8, jump(&near_pcb, load_one));
     redirect(DATA(CHECKSUM_CALL), 0xe8, jump(&near_data, checksum));
     redirect(DATA(DATA_CHECKSUM_CALL), 0xe8, jump(&near_data, data_checksum));

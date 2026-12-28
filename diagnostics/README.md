@@ -331,3 +331,13 @@ the original 2 TiB section size, separate writable and executable views,
 high offsets, bounds and view lifetime after the section handle closes.
 Omit `--hold` to run only the Windows checks. This small fixture checks
 mapping behavior. It does not reproduce the load of a full editor shutdown.
+
+## Compound file reads
+
+`compound-file-check.c` tests `ole32.dll` after patch 0062. It performs 20,000
+random reads, writes, resizes and copies for each of four kinds of compound file
+and compares every result with a copy in memory. With a file name it also reads
+all streams of that file in three ways and prints a hash and the time for each;
+the hashes must be the same with stock Wine. Build it with the command in the
+file, for both architectures. Wine's own `storage32` and `stg_prop` tests
+(19,290 checks) also give the same results with both libraries.

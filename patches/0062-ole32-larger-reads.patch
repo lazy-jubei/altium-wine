@@ -1,0 +1,169 @@
+From: Altium-on-Wine kit
+Subject: ole32: read compound files in larger pieces
+
+A stream was read one sector at a time, with a seek and a read request for each
+512 bytes; a board with embedded models took about 340,000 of each. Read sectors
+that follow each other in the file together. While the file is open in a mode in
+which nobody else can write to it, serve small reads from a 64 KiB window, which
+every write and size change discards. IStream::CopyTo copies 64 KiB at a time
+instead of 128 bytes. The file format, results and write path are unchanged.
+
+--- a/dlls/ole32/filelockbytes.c
++++ b/dlls/ole32/filelockbytes.c
+@@ -48,8 +48,15 @@
+     HANDLE hfile;
+     DWORD flProtect;
+     LPWSTR pwcsName;
++    /* Part of the file, kept only while nobody else can write to it. */
++    BOOL use_window;
++    BYTE *window;
++    ULONGLONG window_offset;
++    ULONG window_size;
+ } FileLockBytesImpl;
+ 
++#define WINDOW_SIZE 0x10000
++
+ static const ILockBytesVtbl FileLockBytesImpl_Vtbl;
+ 
+ static inline FileLockBytesImpl *impl_from_ILockBytes(ILockBytes *iface)
+@@ -100,6 +107,11 @@
+   This->ref = 1;
+   This->hfile = hFile;
+   This->flProtect = GetProtectMode(openFlags);
++  This->use_window = STGM_SHARE_MODE(openFlags) == STGM_SHARE_EXCLUSIVE ||
++                     STGM_SHARE_MODE(openFlags) == STGM_SHARE_DENY_WRITE;
++  This->window = NULL;
++  This->window_offset = 0;
++  This->window_size = 0;
+ 
+   if(pwcsName) {
+     if (!GetFullPathNameW(pwcsName, MAX_PATH, fullpath, NULL))
+@@ -157,11 +169,37 @@
+     if (ref == 0)
+     {
+         CloseHandle(This->hfile);
++        HeapFree(GetProcessHeap(), 0, This->window);
+         HeapFree(GetProcessHeap(), 0, This->pwcsName);
+         HeapFree(GetProcessHeap(), 0, This);
+     }
+ 
+     return ref;
++}
++
++/* Serve small reads from a larger one. Returns FALSE if the caller has to read. */
++static BOOL read_window(FileLockBytesImpl *This, ULONGLONG offset, void *buffer, ULONG size)
++{
++    if (!This->use_window || size > WINDOW_SIZE / 4) return FALSE;
++
++    if (offset < This->window_offset || offset + size > This->window_offset + This->window_size)
++    {
++        LARGE_INTEGER start;
++
++        if (!This->window && !(This->window = HeapAlloc(GetProcessHeap(), 0, WINDOW_SIZE)))
++            return FALSE;
++        This->window_size = 0;
++        This->window_offset = start.QuadPart = offset & ~(ULONGLONG)(WINDOW_SIZE / 4 - 1);
++        if (!SetFilePointerEx(This->hfile, start, NULL, FILE_BEGIN) ||
++            !ReadFile(This->hfile, This->window, WINDOW_SIZE, &This->window_size, NULL))
++        {
++            This->window_size = 0;
++            return FALSE;
++        }
++        if (offset + size > This->window_offset + This->window_size) return FALSE;
++    }
++    memcpy(buffer, This->window + (offset - This->window_offset), size);
++    return TRUE;
+ }
+ 
+ /******************************************************************************
+@@ -194,6 +232,12 @@
+     if (pcbRead)
+         *pcbRead = 0;
+ 
++    if (read_window(This, ulOffset.QuadPart, pv, cb))
++    {
++        if (pcbRead) *pcbRead = cb;
++        return S_OK;
++    }
++
+     offset.QuadPart = ulOffset.QuadPart;
+ 
+     ret = SetFilePointerEx(This->hfile, offset, NULL, FILE_BEGIN);
+@@ -252,6 +296,7 @@
+     if (pcbWritten)
+         *pcbWritten = 0;
+ 
++    This->window_size = 0;
+     offset.QuadPart = ulOffset.QuadPart;
+ 
+     ret = SetFilePointerEx(This->hfile, offset, NULL, FILE_BEGIN);
+@@ -296,6 +341,7 @@
+ 
+     TRACE("new size %lu\n", newSize.LowPart);
+ 
++    This->window_size = 0;
+     newpos.QuadPart = newSize.QuadPart;
+     if (SetFilePointerEx(This->hfile, newpos, NULL, FILE_BEGIN))
+     {
+--- a/dlls/ole32/stg_stream.c
++++ b/dlls/ole32/stg_stream.c
+@@ -390,7 +390,8 @@
+ {
+   StgStreamImpl* This = impl_from_IStream(iface);
+   HRESULT        hr = S_OK;
+-  BYTE           tmpBuffer[128];
++  BYTE           smallBuffer[128], *tmpBuffer = smallBuffer;
++  ULONG          bufferSize = sizeof(smallBuffer);
+   ULONG          bytesRead, bytesWritten, copySize;
+   ULARGE_INTEGER totalBytesRead;
+   ULARGE_INTEGER totalBytesWritten;
+@@ -413,10 +414,18 @@
+   totalBytesRead.QuadPart = 0;
+   totalBytesWritten.QuadPart = 0;
+ 
++  if ( cb.QuadPart > sizeof(smallBuffer) )
++  {
++    if ( (tmpBuffer = HeapAlloc(GetProcessHeap(), 0, 0x10000)) )
++      bufferSize = 0x10000;
++    else
++      tmpBuffer = smallBuffer;
++  }
++
+   while ( cb.QuadPart > 0 )
+   {
+-    if ( cb.QuadPart >= sizeof(tmpBuffer) )
+-      copySize = sizeof(tmpBuffer);
++    if ( cb.QuadPart >= bufferSize )
++      copySize = bufferSize;
+     else
+       copySize = cb.LowPart;
+ 
+@@ -444,6 +453,8 @@
+       cb.QuadPart -= bytesRead;
+   }
+ 
++  if (tmpBuffer != smallBuffer) HeapFree(GetProcessHeap(), 0, tmpBuffer);
++
+   if (pcbRead) pcbRead->QuadPart = totalBytesRead.QuadPart;
+   if (pcbWritten) pcbWritten->QuadPart = totalBytesWritten.QuadPart;
+ 
+--- a/dlls/ole32/storage32.c
++++ b/dlls/ole32/storage32.c
+@@ -7684,6 +7684,17 @@
+       ulOffset.QuadPart = StorageImpl_GetBigBlockOffset(This->parentStorage, blockIndex) +
+                                offsetInBlock;
+ 
++      /* Read the whole blocks that follow it in the file at the same time. */
++      while (size - bytesToReadInBuffer >= This->parentStorage->bigBlockSize &&
++             This->cachedBlocks[0].index != blockNoInSequence + 1 &&
++             This->cachedBlocks[1].index != blockNoInSequence + 1 &&
++             BlockChainStream_GetSectorOfOffset(This, blockNoInSequence + 1) == blockIndex + 1)
++      {
++        bytesToReadInBuffer += This->parentStorage->bigBlockSize;
++        blockNoInSequence++;
++        blockIndex++;
++      }
++
+       StorageImpl_ReadAt(This->parentStorage,
+            ulOffset,
+            bufferWalker,

@@ -12,7 +12,7 @@ mkdir -p "$OUTPUT"
 "$LLVM/bin/x86_64-w64-mingw32-clang" -O2 -Wall -Wextra -Werror -fms-extensions -shared -s \
     -I"$ZLIB" "$KIT_DIR/tools/ad26-models.c" \
     "$ZLIB/inflate.c" "$ZLIB/inftrees.c" "$ZLIB/inffast.c" "$ZLIB/adler32.c" "$ZLIB/crc32.c" \
-    -loleaut32 -o "$OUTPUT/ad26-models.dll"
+    -loleaut32 -luser32 -o "$OUTPUT/ad26-models.dll"
 "$LLVM/bin/x86_64-w64-mingw32-clang" -O2 -Wall -Wextra -Werror -municode -s \
     "$KIT_DIR/tools/ad26-models-loader.c" -o "$OUTPUT/ad26-models-loader.exe"
 (cd "$OUTPUT" && shasum -a 256 ad26-models.dll ad26-models-loader.exe > SHA256SUMS)

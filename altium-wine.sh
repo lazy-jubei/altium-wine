@@ -288,13 +288,17 @@ prefix_tasks() {
 # and each process that works inside the prefix and runs this installation's Wine.
 # Wine clients outlive a killed wineserver, frozen, so they have to be found this way.
 prefix_pids() {
-    local prefix root candidates
+    local prefix root candidates named
     prefix="$(cd "$PREFIX" 2>/dev/null && pwd -P)" || return 0
     root="$(cd "$WORK_ROOT" 2>/dev/null && pwd -P)" || return 0
+    # lsof needs about a second for all of the user's processes. Wine clients are named
+    # after their Windows program (no leading slash) or still after the Wine loader.
+    named="$(ps -U "$UID" -xo pid=,comm= | awk '
+        { p = $1; sub(/^ *[0-9]+ /, "") } !/^\// || tolower($0) ~ /wine|altium/ { print p }' | paste -sd, -)"
     candidates="$(
         {
             /usr/sbin/lsof -a -u "$UID" -c wineserver -t "$PREFIX" 2>/dev/null
-            /usr/sbin/lsof -a -u "$UID" -d cwd -F pn 2>/dev/null | awk -v d="$prefix" '
+            /usr/sbin/lsof -a -p "$named" -d cwd -F pn 2>/dev/null | awk -v d="$prefix" '
                 /^p/ { p = substr($0, 2) }
                 /^n/ { n = substr($0, 2); if (n == d || index(n, d "/") == 1) print p }'
         } | grep -vx "$$" | sort -un | paste -sd, -
@@ -1026,6 +1030,8 @@ run_editor() {
         *X2.EXE|*x2.exe)
             configure_ad26_browser "$exe"
             export ALTIUM_MAC_SRGB="${AD26_SRGB_WINDOWS:-1}"
+            # Skip .NET's profiling of code that is about to be recompiled; boards open faster.
+            export DOTNET_TieredPGO="${DOTNET_TieredPGO:-0}"
             export ALTIUM_RESTORE_CLICKED_WINDOW_ORDER="${AD26_RESTORE_CLICKED_WINDOW_ORDER:-1}"
             export WINE_D2D_PRIMITIVE_CACHE="${AD26_D2D_PRIMITIVE_CACHE:-1}"
             export WINE_D2D_BATCH="${AD26_D2D_BATCH:-1}"

@@ -88,6 +88,9 @@ the non-client resize border.
 `0061` follows `0048` and grows the temporary file for the 64-bit CoreCLR
 code reservation on demand in the macOS server. It needs no client changes.
 See [the shutdown measurements](technical-notes.md#altium-26-shutdown-on-macos).
+`0062` makes both `ole32.dll` builds read compound files (Altium's documents and
+libraries) in larger pieces. Wine Staging 11.16 has no `ole32` patches.
+See [opening boards](technical-notes.md#opening-boards-in-altium-26).
 `wow64cpu.dll` and `user32.dll` are transformed from the checksum-pinned stock
 bundle by two Python patchers in `patches/`. The server is compiled from source. No other stock modules are
 distributed in this repository's module archive.
