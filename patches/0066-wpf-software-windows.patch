@@ -1,0 +1,243 @@
+From: Altium-on-Wine kit
+Subject: wined3d, win32u, winemac: hide a child window's GL view once it's drawn with GDI again
+
+Altium tells WPF to draw its Properties panel in software. WPF does so after it
+has presented a first picture with Direct3D, often at a size the panel no longer
+has. It then releases the swapchain and paints with GDI. The GL view stayed on
+top with the old picture, so the panel was black or cut off and never changed.
+macdrv already hides the view of a toplevel window when GDI paints there, but
+not the views of child windows.
+
+When wined3d releases a window's swapchain, it now clears the window's internal
+pixel format. win32u marks the client surface as idle, and macdrv hides an idle
+child view when GDI next paints over it. Presenting again shows it. A window that
+only gets a new swapchain after a resize isn't affected, so it doesn't flicker.
+Opt-in with ALTIUM_WPF_HARDWARE=1. Apply after 0065.
+
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -282,6 +282,7 @@
+     LONG                               offscreen;      /* client window is offscreen */
+     RECT                               virtual_rect;   /* virtual size and position in the toplevel ancestor, relative to its visible rect */
+     RECT                               monitor_rect;   /* raw physical size and position in the toplevel ancestor, relative to its visible rect */
++    LONG                               idle;           /* its last swapchain is gone, what GDI paints there next is newer */
+ };
+ 
+ W32KAPI void *client_surface_create( UINT size, const struct client_surface_funcs *funcs, HWND hwnd, int format );
+--- a/dlls/win32u/opengl.c
++++ b/dlls/win32u/opengl.c
+@@ -1837,6 +1837,13 @@ static BOOL win32u_wglSetPixelFormatWINE( HDC hdc, int format )
+     if (format < 0 || format > total) return FALSE;
+     if (format > onscreen) return FALSE;
+ 
++    /* ALTIUM_WPF_HARDWARE=1: wined3d has released its last swapchain for the window */
++    if (!format && (drawable = get_window_current_drawable( hwnd )))
++    {
++        if (drawable->client) client_surface_set_idle( drawable->client );
++        opengl_drawable_release( drawable );
++    }
++
+     if (!set_dc_pixel_format_internal( hdc, format, &drawables )) return FALSE;
+     if (!(ptr = list_head( &drawables ))) drawable = NULL;
+     else drawable = LIST_ENTRY( ptr, struct opengl_drawable, entry );
+--- a/dlls/win32u/win32u_private.h
++++ b/dlls/win32u/win32u_private.h
+@@ -327,6 +327,7 @@ extern HWND get_taskman_window(void);
+ extern BOOL is_client_surface_window( struct client_surface *surface, HWND hwnd );
+ extern void client_surface_update( struct client_surface *surface );
+ extern BOOL client_surface_get_size( struct client_surface *surface, SIZE *virtual_size, SIZE *monitor_size );
++extern void client_surface_set_idle( struct client_surface *surface );
+ extern void use_window_client_surface( struct client_surface *surface, BOOL use );
+ extern struct client_surface *get_unused_client_surface( HWND hwnd, int format );
+ extern HICON get_window_icon_info( HWND hwnd, UINT type, HICON icon, ICONINFO *ret );
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -428,6 +428,7 @@ void client_surface_present( struct client_surface *surface )
+     pthread_mutex_lock( &surfaces_lock );
+     if ((hwnd = surface->hwnd))
+     {
++        surface->idle = FALSE;
+         client_surface_update_locked( surface );
+         if (surface->offscreen) hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_USESTYLE );
+         surface->funcs->present( surface, hdc );
+@@ -436,6 +437,20 @@ void client_surface_present( struct client_surface *surface )
+     pthread_mutex_unlock( &surfaces_lock );
+ }
+ 
++/* the program no longer presents to the surface, the driver hides it once GDI paints there */
++void client_surface_set_idle( struct client_surface *surface )
++{
++    TRACE( "%s\n", debugstr_client_surface( surface ) );
++
++    pthread_mutex_lock( &surfaces_lock );
++    if (surface->hwnd)
++    {
++        surface->idle = TRUE;
++        client_surface_update_locked( surface );
++    }
++    pthread_mutex_unlock( &surfaces_lock );
++}
++
+ void client_surface_update( struct client_surface *surface )
+ {
+     pthread_mutex_lock( &surfaces_lock );
+--- a/dlls/wined3d/swapchain.c
++++ b/dlls/wined3d/swapchain.c
+@@ -174,6 +174,22 @@ ULONG CDECL wined3d_swapchain_incref(struct wined3d_swapchain *swapchain)
+     return refcount;
+ }
+ 
++/* A program can draw to a window with GDI once its swapchain is gone. WPF does that when it's
++ * told to draw a window in software, which Altium does with its Properties panel after the first
++ * picture. That picture must not stay on top. A NULL format tells the window system so. */
++static void swapchain_gl_release_window(const struct wined3d_device *device, HWND window)
++{
++    const struct wined3d_gl_info *gl_info = &wined3d_adapter_gl(device->adapter)->gl_info;
++    HDC dc;
++
++    if (!gl_info->supported[WGL_WINE_PIXEL_FORMAT_PASSTHROUGH]
++            || !(dc = GetDCEx(window, 0, DCX_USESTYLE | DCX_CACHE)))
++        return;
++    if (!GL_EXTCALL(wglSetPixelFormatWINE(dc, 0)))
++        WARN("Failed to release window %p.\n", window);
++    wined3d_release_dc(window, dc);
++}
++
+ ULONG CDECL wined3d_swapchain_decref(struct wined3d_swapchain *swapchain)
+ {
+     unsigned int refcount = InterlockedDecrement(&swapchain->ref);
+@@ -183,6 +199,7 @@ ULONG CDECL wined3d_swapchain_decref(struct wined3d_swapchain *swapchain)
+     if (!refcount)
+     {
+         struct wined3d_device *device;
++        HWND window = swapchain->win_handle;
+ 
+         wined3d_mutex_lock();
+ 
+@@ -199,6 +216,8 @@ ULONG CDECL wined3d_swapchain_decref(struct wined3d_swapchain *swapchain)
+ 
+         swapchain->parent_ops->wined3d_object_destroyed(swapchain->parent);
+         swapchain->device->adapter->adapter_ops->adapter_destroy_swapchain(swapchain);
++        if (wined3d_settings.whole_copy_present && wined3d_get_renderer() == WINED3D_RENDERER_OPENGL)
++            swapchain_gl_release_window(device, window);
+ 
+         wined3d_mutex_unlock();
+     }
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -209,9 +209,11 @@ extern BOOL macdrv_SystemParametersInfo(UINT action, UINT int_param, void *ptr_p
+     int                     hidden;     /* last state given to macdrv_set_view_hidden, -1 if unknown */
+     RECT                   *clip_rects; /* last clip given to macdrv_set_view_clip_rects */
+     int                     clip_count; /* -1: unclipped, 0: fully obscured */
++    struct list             idle_entry; /* entry in the list of idle surfaces, if it's in there */
+ };
+ 
+ extern struct macdrv_client_surface *impl_from_client_surface(struct client_surface *client);
++extern void macdrv_hide_idle_client_surfaces(HWND toplevel, const RECT *painted);
+ extern BOOL macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface *surface);
+ 
+ extern struct macdrv_win_data *get_win_data(HWND hwnd);
+--- a/dlls/winemac.drv/surface.c
++++ b/dlls/winemac.drv/surface.c
+@@ -137,6 +137,7 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
+         }
+         release_win_data(data);
+     }
++    macdrv_hide_idle_client_surfaces(window_surface->hwnd, dirty);
+ 
+     return TRUE;
+ }
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1275,12 +1275,67 @@ static void perform_window_command(HWND hwnd, unsigned int style_any, unsigned i
+     NtUserPostMessage(hwnd, WM_SYSCOMMAND, command, 0);
+ }
+ 
++/* Child windows that had a D3D swapchain and don't have one any more. Their view still shows the
++ * last picture, above what the window paints with GDI from now on. */
++static pthread_mutex_t idle_surfaces_lock = PTHREAD_MUTEX_INITIALIZER;
++static struct list idle_surfaces = LIST_INIT(idle_surfaces);
++
++static void client_surface_track_idle(struct macdrv_client_surface *surface, BOOL idle)
++{
++    pthread_mutex_lock(&idle_surfaces_lock);
++    list_remove(&surface->idle_entry);
++    if (idle) list_add_tail(&idle_surfaces, &surface->idle_entry);
++    else list_init(&surface->idle_entry);
++    pthread_mutex_unlock(&idle_surfaces_lock);
++}
++
++/* GDI has painted part of a toplevel window, relative to its visible rect. Hide idle views there. */
++void macdrv_hide_idle_client_surfaces(HWND toplevel, const RECT *painted)
++{
++    struct macdrv_client_surface *surface;
++    struct macdrv_win_data *data;
++    macdrv_view view;
++    RECT rect;
++    HWND hwnd;
++
++    for (;;)
++    {
++        /* win32u may hold the window data lock around calls to the other functions here, so
++         * never take it with idle_surfaces_lock held. */
++        hwnd = 0;
++        view = NULL;
++        pthread_mutex_lock(&idle_surfaces_lock);
++        LIST_FOR_EACH_ENTRY(surface, &idle_surfaces, struct macdrv_client_surface, idle_entry)
++        {
++            if (surface->client.toplevel != toplevel ||
++                !intersect_rect(&rect, &surface->client.monitor_rect, painted)) continue;
++            hwnd = surface->client.hwnd;
++            view = surface->cocoa_view;
++            list_remove(&surface->idle_entry);
++            list_init(&surface->idle_entry);
++            break;
++        }
++        pthread_mutex_unlock(&idle_surfaces_lock);
++        if (!hwnd) return;
++
++        if (!(data = get_win_data(hwnd))) continue;
++        if (data->client_view == view)
++        {
++            TRACE("hiding idle view %p of %p\n", view, hwnd);
++            macdrv_set_view_hidden(view, TRUE);
++            data->client_view = NULL;
++        }
++        release_win_data(data);
++    }
++}
++
+ static void macdrv_client_surface_destroy(struct client_surface *client)
+ {
+     struct macdrv_client_surface *surface = impl_from_client_surface(client);
+ 
+     TRACE("%s\n", debugstr_client_surface(client));
+ 
++    client_surface_track_idle(surface, FALSE);
+     if (surface->metal_swapchain) macdrv_destroy_swapchain(surface->metal_swapchain);
+     free(surface->clip_rects);
+ }
+@@ -1291,6 +1346,7 @@ static void macdrv_client_surface_detach(struct client_surface *client)
+ 
+     TRACE("%s\n", debugstr_client_surface(client));
+ 
++    client_surface_track_idle(surface, FALSE);
+     if (surface->cocoa_view)
+     {
+         struct macdrv_win_data *data;
+@@ -1472,6 +1528,7 @@ static void macdrv_client_surface_update(struct client_surface *client)
+     release_win_data(data);
+ 
+     if (toplevel != hwnd) client_surface_sync_child(surface);
++    client_surface_track_idle(surface, client->idle && toplevel != hwnd);
+ }
+ 
+ static void macdrv_client_surface_present(struct client_surface *client, HDC hdc)
+@@ -1533,6 +1590,7 @@ static struct client_surface *create_client_surface(HWND hwnd, int pixel_format,
+ 
+     if (!(surface = client_surface_create(sizeof(*surface), funcs, hwnd, pixel_format)))
+         return NULL;
++    list_init(&surface->idle_entry);
+     surface->cocoa_view = macdrv_create_view(cgrect_from_rect(surface->client.monitor_rect));
+     if (!surface->cocoa_view)
+     {

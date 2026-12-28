@@ -95,7 +95,10 @@ See [opening boards](technical-notes.md#opening-boards-in-altium-26).
 `0063`, `0064` and `0065` make hardware-drawn WPF windows reliable for Altium 26.
 `0063` follows `0022` in `wined3d.dll`, which is now also shipped in its 64-bit
 build. `0064` follows the other `winemac.so` patches and `0065` follows `0060` in
-`win32u.so`. All three stay inactive unless `ALTIUM_WPF_HARDWARE=1` is set.
+`win32u.so`. `0066` follows `0065` and changes `wined3d.dll`, `win32u.so` and
+`winemac.so` together: it adds a field at the end of `struct client_surface`, so
+don't mix these files with older ones. All of them stay inactive unless
+`ALTIUM_WPF_HARDWARE=1` is set.
 
 `wow64cpu.dll` and `user32.dll` are transformed from the checksum-pinned stock
 bundle by two Python patchers in `patches/`. The server is compiled from source. No other stock modules are
