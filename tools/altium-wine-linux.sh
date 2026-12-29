@@ -26,6 +26,7 @@ PATH can be an online setup executable, an offline ZIP, or an extracted setup fo
 ALTIUM_WINE_ROOT defaults to ~/AltiumWineLinux.
 ALTIUM_WINE_BIN selects another Wine executable. Use a separate root to test it.
 ALTIUM_WINE_RENDERER selects wined3d (default), wined3d-vulkan, or patched dxvk for X2.EXE.
+AD26_PARALLEL_MODELS=0 disables multi-core model loading for Designer 26.
 ALTIUM_WINE_NVIDIA=1 enables NVIDIA PRIME offload for WineD3D with OpenGL.
 ALTIUM_WINE_INSTALL_DESKTOP defaults to native; use 1280x800 for a Wine desktop.
 ALTIUM_WINE_DESKTOP sets a virtual desktop for the editor, e.g. 1280x800.
@@ -42,6 +43,8 @@ WINE_SOURCE_REV=9f8c4ae4d35c7ff4153267aba9618c026f5f5583
 RELEASES_URL=https://github.com/lazy-jubei/altium-wine/releases
 # Wine module, PE architecture, prefix directory, output filename.
 WINE_PATCH_MODULES=(
+    'ole32 x86_64 system32 ole32.dll'
+    'ole32 i386 syswow64 ole32-i386.dll'
     'winhttp x86_64 system32 winhttp.dll'
     'd2d1 x86_64 system32 d2d1.dll'
     'dwrite x86_64 system32 dwrite.dll'
@@ -104,7 +107,7 @@ ensure_wine() {
 
 get_mingw() {
     local compiler="$ROOT/build/$LLVM_PACKAGE/bin/x86_64-w64-mingw32-clang"
-    if [[ ${1:-} != wow64 ]] || command -v i686-w64-mingw32-gcc >/dev/null; then
+    if [[ ${1:-} != models ]]; then
         if command -v x86_64-w64-mingw32-gcc; then return; fi
     fi
     unpack_release "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_TAG/$LLVM_PACKAGE.tar.xz" \
@@ -143,6 +146,9 @@ apply_built_modules() {
     for spec in "${WINE_PATCH_MODULES[@]}"; do
         read -r name arch system_dir artifact <<< "$spec"
         module="$ROOT/build/wine-linux-output/$artifact"
+        if [[ ! -s $module ]]; then
+            module="$KIT_DIR/modules/linux/$WINE_SOURCE_REV/$artifact"
+        fi
         if [[ ! -s $module && $name = gdiplus ]]; then
             module="$KIT_DIR/modules/linux-gdiplus/$WINE_SOURCE_REV/$artifact"
         fi
@@ -156,8 +162,8 @@ apply_built_modules() {
 
 build_wine_modules() (
     if [[ ${1:-} == --help ]]; then
-        printf '%s\n' 'Build the shared WinHTTP, Direct2D, DirectWrite and GDI+ fixes for the pinned Linux Wine build.' \
-            'Requires Git, GCC, make, bison, flex and m4. The kit supplies MinGW if needed.'
+        printf '%s\n' 'Build the model helper and compound file, WinHTTP, Direct2D, DirectWrite and GDI+ fixes for Linux.' \
+            'Requires Git, GCC, make, bison, flex and m4. The kit supplies LLVM-MinGW.'
         return
     fi
     [[ $# = 0 ]] || die 'On Linux, build-patched-wine.sh accepts --help or no options.'
@@ -165,14 +171,16 @@ build_wine_modules() (
     local output="$ROOT/build/wine-linux-output" lock="$ROOT/build/wine-linux-build/.build.lock"
     local patch spec name arch artifact index
     local tool compiler log targets=()
-    local patches=(0004-winhttp-infinite-receive-timeout.patch
+    local patches=(0062-ole32-larger-reads.patch
+                   0004-winhttp-infinite-receive-timeout.patch
                    0003-d2d1-fast-redraw.patch 0037-d2d1-ordered-solid-batch.patch
                    0038-d2d1-text-aa-scaled.patch 0042-dwrite-cache-scaled-glyphs.patch
                    0031-gdiplus-staging-sync.patch 0057-gdiplus-windows-cell-metrics.patch)
     for tool in git gcc make bison flex m4; do
         command -v "$tool" >/dev/null || die "Missing Wine build tool: $tool"
     done
-    compiler="$(get_mingw wow64)" || exit 1
+    # The model helper uses Windows structured exceptions and needs Clang.
+    compiler="$(get_mingw models)" || exit 1
     PATH="$(dirname "$compiler"):$PATH"
     export PATH
     # Older 64-bit-only builds use the same source and output directories.
@@ -212,6 +220,8 @@ build_wine_modules() (
             targets+=("dlls/$name/$arch-windows/$name.dll")
         done
         make -j "${ALTIUM_WINE_BUILD_JOBS:-$(nproc)}" "${targets[@]}" || exit 1
+        LLVM_MINGW="$(dirname "$(dirname "$compiler")")" ZLIB_SOURCE="$source/libs/zlib" \
+            bash "$KIT_DIR/tools/build-ad26-models.sh" "$output" || exit 1
         for spec in "${WINE_PATCH_MODULES[@]}"; do
             read -r name arch _ artifact <<< "$spec"
             replace_file "$build/dlls/$name/$arch-windows/$name.dll" "$output/$artifact"
@@ -306,6 +316,9 @@ launch() {
         fi
     fi
     log="$(mktemp --suffix=.log "$LOGS/$label.XXXXXX")"
+    if [[ $label = Designer && ${exe,,} = */x2.exe ]]; then
+        start_model_helper "${log%.log}-models.log"
+    fi
     printf 'Opening %s (log %s)\n' "$exe" "$log"
     (cd "$(dirname "$exe")" && "${command[@]}") >>"$log" 2>&1
 }
@@ -419,6 +432,21 @@ select_renderer() {
     esac
 }
 
+# Use the same guarded Windows helper as macOS. Keep both files from one build.
+start_model_helper() {
+    local log="$1" dir library winlog
+    export ALTIUM_PARALLEL_MODELS="${AD26_PARALLEL_MODELS:-1}"
+    [[ $ALTIUM_PARALLEL_MODELS != 0 ]] || return 0
+    for dir in "$ROOT/build/wine-linux-output" "$KIT_DIR/modules/ad26-models"; do
+        [[ -s $dir/ad26-models-loader.exe && -s $dir/ad26-models.dll ]] || continue
+        library="$(WINEDEBUG=-all "$WINE" winepath -w "$dir/ad26-models.dll")" || return 0
+        winlog="$(WINEDEBUG=-all "$WINE" winepath -w "$log")" || return 0
+        export ALTIUM_PARALLEL_MODELS_LOG="$winlog"
+        WINEDEBUG=-all "$WINE" "$dir/ad26-models-loader.exe" "$library" </dev/null >>"$log" 2>&1 &
+        return 0
+    done
+}
+
 run_altium() {
     local exe arg profile
     local arguments=()
@@ -427,6 +455,10 @@ run_altium() {
     fi
     setup
     if [[ ${exe,,} == */x2.exe ]]; then
+        # Avoid profiling code that .NET will recompile during board startup.
+        export DOTNET_TieredPGO="${DOTNET_TieredPGO:-0}"
+        export WINE_D2D_PRIMITIVE_CACHE="${AD26_D2D_PRIMITIVE_CACHE:-${WINE_D2D_PRIMITIVE_CACHE:-1}}"
+        export WINE_D2D_BATCH="${AD26_D2D_BATCH:-${WINE_D2D_BATCH:-1}}"
         export WINE_D2D_TEXT_AA="${WINE_D2D_TEXT_AA:-1}"
         profile="$(find_ad26_profile "$exe")" || profile=""
         if [[ -n $profile ]]; then
@@ -487,7 +519,7 @@ require_update_prefix() {
 
 migrate_launcher() (
     local desktop="${XDG_DATA_HOME:-$HOME/.local/share}/applications/altium-wine-linux.desktop"
-    local root_arg new_script line temporary exe startup_class changed=0 needs_class=1
+    local root_arg new_script line temporary exe startup_class changed=0 needs_class=1 owned=0
     local exe_arg=' "ALTIUM_WINE_EXE=([^"]+)" '
     [[ -f $desktop && ! -L $desktop ]] || return 0
     if grep -q '^StartupWMClass=' "$desktop"; then needs_class=0; fi
@@ -500,6 +532,7 @@ migrate_launcher() (
         # Keep its other arguments and desktop entry fields verbatim.
         if [[ $line = "Exec=/usr/bin/env $root_arg "* &&
             $line = *' /bin/bash "'*'/altium-wine.sh" run %F' ]]; then
+            owned=1
             if [[ $line != *" /bin/bash $new_script run %F" ]]; then
                 line="${line% /bin/bash *} /bin/bash $new_script run %F"
                 changed=1
@@ -521,6 +554,11 @@ migrate_launcher() (
         fi
         printf '%s\n' "$line"
     done < "$desktop" > "$temporary"
+    (( owned )) || return 0
+    if grep -Fxq 'Name=Altium Designer (Wine)' "$temporary"; then
+        sed -i 's/^Name=Altium Designer (Wine)$/Name=Altium Designer/' "$temporary"
+        changed=1
+    fi
     (( changed )) || return 0
     chmod --reference="$desktop" "$temporary"
     mv -T -- "$temporary" "$desktop"
@@ -624,7 +662,7 @@ make_launcher() (
         replace_file "$extracted" "$icon"
     fi
     {
-        printf '[Desktop Entry]\nVersion=1.0\nType=Application\nName=Altium Designer (Wine)\n'
+        printf '[Desktop Entry]\nVersion=1.0\nType=Application\nName=Altium Designer\n'
         if [[ -n $icon ]]; then printf 'Icon=%s\n' "${icon//\\/\\\\}"; fi
         desktop_startup_class "$exe" || true
         printf 'Terminal=false\nCategories=Development;Electronics;\n'
@@ -632,7 +670,8 @@ make_launcher() (
         local setting
         for setting in ALTIUM_WINE_BIN ALTIUM_WINE_RENDERER ALTIUM_WINE_DESKTOP \
                 ALTIUM_WINE_EXE ALTIUM_WINE_DXVK_DIR ALTIUM_WINE_NVIDIA \
-                AD26_CEF_FALLBACK AD26_CEF_SOFTWARE_RENDERING; do
+                AD26_CEF_FALLBACK AD26_CEF_SOFTWARE_RENDERING AD26_PARALLEL_MODELS \
+                DOTNET_TieredPGO AD26_D2D_PRIMITIVE_CACHE AD26_D2D_BATCH; do
             [[ -z ${!setting:-} ]] || printf ' %s' "$(desktop_quote "$setting=${!setting}")"
         done
         if release_kit "$KIT_DIR" >/dev/null &&

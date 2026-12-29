@@ -51,7 +51,7 @@ To cancel after Altium setup has opened, close the Altium installer window.
 At the end, clear **Run Altium Designer** and click **Finish** so the kit
 can apply its graphics settings on first launch.
 
-Use **Altium Designer (Wine)** from the application menu, or use the launcher
+Use **Altium Designer** from the application menu, or use the launcher
 from a terminal. The menu shortcut uses the icon from the installed Altium
 executable when available.
 
@@ -89,23 +89,29 @@ authorization request to Wine's host browser bridge. Designer uses the
 browser session to sign in. Select an available license and connect to the
 workspace from the workspace menu.
 
-For workspace Git cloning and schematic rendering fixes, build the patched
-Wine modules with Git, GCC, make, bison, flex, and m4 on `PATH`. The kit
-supplies a MinGW compiler if needed.
+## Board loading and drawing
 
-```sh
-bash build-patched-wine.sh
-```
+The launcher uses multiple cores to unpack embedded 3D models in Altium
+Designer 26.12.2. The helper checks the installed libraries before it starts.
+Unrecognized builds keep Altium's own model loader. To compare a board with
+the original loader, close Designer and run `AD26_PARALLEL_MODELS=0 bash altium-wine.sh run`.
+Logs are in `~/AltiumWineLinux/logs/Designer.*-models.log`.
 
-Restart Designer to load them. The shared WinHTTP patch lets Altium's Git
-client wait for the server to start sending a large project. The same build
-includes the Direct2D and DirectWrite redraw fixes and the shared GDI+ font
-cell metrics fix. The GDI+ fix gives schematic labels the Windows ascent
-and descent metrics that Designer uses to place text at its anchor.
-Releases with prebuilt Linux GDI+ modules apply the spacing fix on the next
-launch. Building from source also supplies the other patched modules.
-For a new install, `install.sh --build-from-source` builds the modules
-during setup.
+The launcher also skips .NET profile collection during startup. Set
+`DOTNET_TieredPGO=1` to restore the .NET default. To keep these settings in
+the application menu, pass them when running `bash altium-wine.sh launcher`.
+
+Kits with the Linux modules apply them on the next launch of the bundled
+Wine runner. The file reader groups adjacent sectors for faster document
+loads. Direct2D and DirectWrite cache drawing work, GDI+ uses Windows font
+metrics, and WinHTTP lets Altium's Git client wait for large projects.
+Custom Wine runners keep their own DLLs.
+
+To build these modules and the helper from source, install Git, GCC, make,
+bison, flex and m4. The kit downloads LLVM-MinGW. Run
+`bash build-patched-wine.sh` and restart Designer, or use
+`install.sh --build-from-source` during setup. Local builds take precedence
+over bundled modules.
 
 ## Rendering
 

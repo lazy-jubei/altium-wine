@@ -32,7 +32,7 @@ command-line setup.
 ### Linux
 
 The installer installs GTK4 and PyGObject as needed on supported distributions.
-Open **Altium Designer (Wine)** from your application menu when setup finishes.
+Open **Altium Designer** from your application menu when setup finishes.
 For an existing installation, rerun the command above and choose **Update**.
 The installed kit also supports `altium-wine.sh update` and
 `altium-wine.sh update --check`. [Linux setup guide](docs/linux.md)
@@ -58,7 +58,7 @@ Optimizations include:
 - Cached Direct2D geometry and ordered AD26 draw batching for faster schematics.
 - Matched color spaces, parallel copies and native AD17 pan compositing.
 - Queued Direct3D uploads, [AD17 PCB helpers and optional Metal grid caching](docs/technical-notes.md#altium-17).
-- Altium 26.12.2 on macOS prepares [embedded 3D models on all cores](docs/technical-notes.md#embedded-3d-models-in-altium-26), so boards with many models open faster.
+- Altium 26.12.2 on macOS and Linux prepares [embedded 3D models on all cores](docs/technical-notes.md#embedded-3d-models-in-altium-26), so boards with many models open faster.
 - Fixes for hidden dialogs, floating panels, tooltip input and Vault freezes.
 - macOS app-control support and WebView2 cleanup that waits for an idle editor.
 - AD26 uses its bundled CefSharp browser for the Home Page by default to avoid WebView2 errors under Wine.

@@ -1136,7 +1136,7 @@ HELP
         printf -v command_line 'ALTIUM_WINE_ROOT=%q bash %q run' "$root" "$run_kit/altium-wine.sh"
         ui_emit finished "$(printf 'Altium setup is complete. To open this installation, run:\n\n%s' "$command_line")"
     else
-        ui_emit finished "Altium setup is complete. Open Altium Designer (Wine) to get started."
+        ui_emit finished "Altium setup is complete. Open Altium Designer to get started."
     fi
 )
 

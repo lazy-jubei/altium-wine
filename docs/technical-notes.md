@@ -217,7 +217,7 @@ The launcher starts `ad26-models-loader.exe`, which loads `ad26-models.dll` into
 `X2.EXE` and ends. The helper only changes code in memory. It first compares 28
 functions of `Advpcb.dll` and `Altium.PCB.DataModel.dll` with those of Altium
 26.12.2; with any other version or a changed library it does nothing. Damaged
-and unusual models go through Altium's own code. It is used on macOS only.
+and unusual models go through Altium's own code. The macOS and Linux launchers enable it by default.
 
 Measured with Altium 26.12.2 on an Intel Mac with 24 threads. The large board is
 LimeSDR-USB with 264 enlarged synthetic models (76 MB packed, 280 MB unpacked).
@@ -238,7 +238,7 @@ the stored models; it found no differences on these boards, on one with unusual
 model files, or after saving and reopening. A board saved with the helper had the
 same 471 model records and contents as one saved without it. `time` only measures
 Altium's own loop. Results are in `logs/*-models.log`. Set the variable for one
-run or in `config.local.sh`.
+run or, on macOS, in `config.local.sh`.
 
 A model whose packed data is damaged makes Altium 26.12.2 loop forever under Wine
 while opening the board, with or without the helper.

@@ -119,6 +119,12 @@ def verify_update(temporary):
     current_launcher = desktop_content.replace(old_command, new_command)
     assert without_startup_class(desktop.read_text(), 'x2.exe') == current_launcher
 
+    # Even an up-to-date command and class can still carry the old default name.
+    custom = desktop.read_text()
+    desktop.write_text(custom.replace('Name=My Designer', 'Name=Altium Designer (Wine)'))
+    run('update')
+    assert desktop.read_text() == custom.replace('Name=My Designer', 'Name=Altium Designer')
+
     desktop.write_text(current_launcher)
     run('update')
     assert without_startup_class(desktop.read_text(), 'x2.exe') == current_launcher

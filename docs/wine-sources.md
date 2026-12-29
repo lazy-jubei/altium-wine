@@ -138,15 +138,19 @@ libraries remain supplied by the stock bundle. Native copies defer
 while the compositor preview is active. `AD17_NATIVE_GDI=0` and
 `AD17_SMOOTH_SCHEMATIC_PAN=0` disable the respective paths before launching.
 
-## Linux GDI+ modules
+## Linux Wine modules
 
-The Linux kit's 64-bit and 32-bit `gdiplus.dll` builds use Wine 11.22,
-commit `9f8c4ae4d35c7ff4153267aba9618c026f5f5583`, with the shared
-`0031` and `0057` patches. Releases that ship the DLLs include the pristine
-`wine-linux-11.22-source.tar.gz` source snapshot and the patches in the kit.
-Run `bash build-patched-wine.sh` on Linux to reproduce the build. Pass its
-`build/wine-linux-output` directory to `make-release.sh --linux-gdiplus`
-to include the two DLLs with the matching sources.
+The Linux build uses Wine 11.22 at commit
+`9f8c4ae4d35c7ff4153267aba9618c026f5f5583`. The shared patches cover
+32-bit and 64-bit compound file reads (0062) and GDI+ (0031, 0057),
+plus 64-bit Direct2D (0003, 0037, 0038), DirectWrite (0042) and WinHTTP (0004).
+
+Run `bash build-patched-wine.sh` on Linux to build the DLLs and model helper.
+Pass `build/wine-linux-output` to `make-release.sh --linux-modules` with the
+matching Wine checkout beside it. The release includes the seven DLLs, the
+patches and a separate `wine-linux-11.22-source.tar.gz` source snapshot.
+The kit also carries the portable Windows model helper from the shared
+module export so Linux can use it without downloading the Mac runtime.
 
 ## Optional DXMT module sources
 
