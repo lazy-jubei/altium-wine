@@ -8,6 +8,10 @@ Nothing is installed system-wide. Wine, the prefix and the downloads all live in
 - MacPorts, if it isn't installed, then `cabextract` for the fonts and `bison` when building Wine. Installing them needs an administrator password (or passwordless sudo).
 - The launcher app in `~/Applications`.
 
+Altium's Windows drive lives in its own case-insensitive disk image, `~/AltiumWine/altium-wine.sparsebundle` (mounted at `~/AltiumWine/volume`), so it works the same on any Mac drive. The image only takes the space it uses, up to 200 GB. An install from before the image keeps its prefix in `~/AltiumWine/prefix`.
+
+To uninstall, re-run `install.sh` and choose **Uninstall…** (or run `bash install.sh --uninstall`). It finds the installation from the Altium app in Applications, lists any designs saved inside Altium's Windows drive first so you can copy them out, closes Altium, and moves the installation folder, its disk image, and the Applications shortcut to the Trash so you can restore them until you empty it. Rosetta 2 and MacPorts stay installed.
+
 ## Install
 
 Download and run the installer from the [latest release](https://github.com/lazy-jubei/altium-wine/releases/latest).
@@ -23,7 +27,10 @@ The release includes prebuilt patched Wine modules, so Xcode is not required for
 
 The installer sets up Wine and fonts, runs your Altium installer, and creates
 `~/Applications/Altium Designer.app`. Updates move the old **Altium Designer (Wine)** shortcut and any shortcut backups created by v1.5.17 for the same installation into `~/AltiumWine/backups/launchers.noindex` by default. The setup window is stored in `~/AltiumWine/tools/installer.noindex`. These locations keep the extra apps out of Spotlight. Downloads are checksum-verified.
+The setup window is built on your Mac with Apple’s Command Line Tools; the installer uses Terminal if those tools are unavailable.
 Use `--terminal` for command-line setup.
+
+![Altium Designer setup window on macOS](screenshots/setup-window.png)
 
 - `--altium-installer PATH`
 - `--skip-altium`
@@ -69,4 +76,10 @@ DXVK-macOS (about 4 MB, checksum-verified) is downloaded the first time you `run
 - **Sign-in:** Altium opens your Mac's browser. After the browser says "You have successfully authenticated", restart Altium (File › Exit, then `run` again). The session only shows up after a restart.
 - **Local network prompt:** macOS asks the app that launched Wine for "local network" access because Altium searches for license servers. Allow it only if you use an on-premise Altium server.
 - **Home Page** may appear white for a few seconds while Altium 26 loads its built-in browser. If the whole app stops responding, check for a macOS permission dialog behind it. If only the page stays blank, check the [CefSharp and WebView2 settings](technical-notes.md#ad26-cefsharp-home-page).
+
+## Dock icon and hang recovery
+
+To keep Altium in the Dock, right-click its icon while it's running and choose **Options → Keep in Dock**. Dragging `~/Applications/Altium Designer.app` there works as well. Altium uses that same icon while it runs. Icons kept this way with v1.5.21 or earlier can't open Altium: remove the old one and add it again.
+
+If Altium hangs, quitting it in Activity Monitor is safe, including quitting its `wineserver`. The launcher closes the Wine processes left behind so Altium opens again right away. If Altium is still running or closing when you reopen it, the app says so and offers **Force Quit and Reopen**. From Terminal, `bash ~/AltiumWine/kit/altium-wine.sh stop` force-quits it without reopening it.
 

@@ -107,7 +107,7 @@ Verification:
 ### Prefix settings (`extra.reg`, imported by `setup`)
 
 - **Direct3D 11 through DXVK-macOS** (v1.10.3-20230507-repack, github.com/Gcenx/DXVK-macOS). Wine's own Direct3D can't reach the feature level Altium's editors need on macOS. Without it you get "DX initialization failed" and *Control "View…" has no parent window*. `run` copies `d3d11.dll` and `d3d10core.dll` next to `X2.EXE`, and a per-app override limits them to Altium.
-- **Retina:** `RetinaMode=y` plus 192 DPI (200%). Without it, Wine renders at half resolution and text is jagged.
+- **Retina:** `RetinaMode=y` plus 192 DPI (200%). On a Retina display Altium draws at 2× for sharp text. On a standard (1×) display it draws at 1× and a Direct2D patch antialiases the schematic text instead. The display is checked each time Altium starts; `RETINA_MODE` in `config.sh` (or `config.local.sh`) overrides it (`auto`, `y`, or `n`). Without Retina mode on a HiDPI display, Wine renders at half resolution and text is jagged.
 - **Fonts:** Segoe UI is mapped to Arial (from corefonts). The fallback font drew `-` as a box.
 - **WPF dialogs** had black areas. `Avalon.Graphics\DisableHWAcceleration=1` renders them in software.
   For Altium 26 on an Intel Mac, `run` allows hardware rendering instead (see "Multi-board schematics").
@@ -822,6 +822,12 @@ overrides still take priority. Set `DXVK_ALTIUM_SNORM_ROUND=0` for a comparison 
 With the solder mask enabled, the breakout board rendered its exposed copper
 perimeter on both faces and the top mounting-hole rings. The 2D canvas still
 drew the routed traces.
+
+### Optional Metal renderer (DXMT) for Altium 26
+
+On an Intel Mac, the release installs an experimental DXMT renderer alongside the default DXVK runtime. Set `AD26_RENDERER=dxmt` in `config.local.sh` and restart Altium to try it; set `AD26_RENDERER=dxvk` to switch back.
+
+The DXMT path restores exposed copper in 3D and supports the 2D PCB grid and schematic rendering. It was tested on Altium 26.12.2 with an AMD Radeon RX 6900 XT on macOS 15.8.2.
 
 ### Transparent controls over Metal PCB views
 

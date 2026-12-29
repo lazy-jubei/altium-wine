@@ -21,6 +21,8 @@ install Python 3, PyGObject, and GTK4 if needed. This may prompt for your
 administrator password. Use `--gui` to open the window explicitly or
 `--gui-check` to check dependencies without installing packages.
 
+![Altium Designer setup window on Linux](screenshots/linux-setup-window.png)
+
 The window supports X11 and Wayland without requiring GNOME. You can browse
 for the installer or enter its path directly. For command-line setup, run
 `bash install.sh --terminal --altium-installer PATH`.
