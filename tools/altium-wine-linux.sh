@@ -37,6 +37,8 @@ HELP
 WINE_TAG=11.22
 WINE_PACKAGE="wine-$WINE_TAG-staging-amd64-wow64"
 WINE_SHA256=eafe530ccdc188ffb00ee8dae962f16b29ff0602953b73b23c9ad3394286381a
+MONO_TAG=11.3.0
+MONO_SHA256=54a1b0111c3fe4b785eae688af94d27e64995707ad648b6fee8000381b80d298
 LLVM_TAG=20261117
 LLVM_PACKAGE="llvm-mingw-$LLVM_TAG-ucrt-ubuntu-22.04-x86_64"
 LLVM_SHA256=e7a15a49a2ea95e9f3d8a9d0cfabe5052a4b10fb4777cc54de5a8c27b64bb701
@@ -364,11 +366,26 @@ seed_preference() {
     fi
 }
 
+# CefSharp's subprocesses need Wine Mono even though the editor has its own .NET.
+# Keep the runtime with the pinned runner, outside the user's prefix.
+ensure_cef_mono() {
+    [[ $WINE = "$ROOT/runners/$WINE_PACKAGE/bin/wine" ]] || return 0
+    local archive="wine-mono-$MONO_TAG-x86.tar.xz"
+    unpack_release "https://dl.winehq.org/wine/wine-mono/$MONO_TAG/$archive" \
+        "$DOWNLOADS/$archive" "$MONO_SHA256" \
+        "$ROOT/runners/$WINE_PACKAGE/share/wine/mono/wine-mono-$MONO_TAG" bin/libmono-2.0-x86_64.dll
+}
+
 configure_ad26_defaults() {
     local preferences
     printf -v preferences 'HKCU\\Software\\Altium\\%s\\DesignExplorer\\Preferences' "$1"
-    if [[ ${AD26_CEF_FALLBACK:-0} = 1 ]]; then
-        seed_preference "$preferences"'\InternalOptions\System.UseWebView2' Value 0
+    if [[ ${AD26_CEF_FALLBACK:-1} = 1 ]]; then
+        local browser="$preferences"'\InternalOptions\System.UseWebView2' current
+        current="$("$WINE" reg query "$browser" /v Value /reg:64 2>/dev/null | tr -d '\r')" || current=""
+        if [[ -z $current || $current =~ [[:space:]]REG_SZ[[:space:]]+0[[:space:]]*$ ]]; then
+            ensure_cef_mono
+            seed_preference "$browser" Value 0
+        fi
     fi
     # The translucent Board Insight HUD can leave old pixels over the PCB canvas.
     seed_preference "$preferences"'\AdvPCB\HeadsUpDisplay' Display 0
@@ -509,7 +526,7 @@ run_altium() {
             configure_ad26_defaults "$profile"
             prepare_browser_bridge "$(dirname "$exe")"
         fi
-        if [[ ${AD26_CEF_SOFTWARE_RENDERING:-${AD26_CEF_FALLBACK:-0}} = 1 ]]; then
+        if [[ ${AD26_CEF_SOFTWARE_RENDERING:-${AD26_CEF_FALLBACK:-1}} = 1 && -n $profile ]]; then
             arguments+=(--disable-gpu --disable-gpu-compositing --in-process-gpu)
         fi
         select_renderer "$(dirname "$exe")" "${ALTIUM_WINE_RENDERER:-auto}"

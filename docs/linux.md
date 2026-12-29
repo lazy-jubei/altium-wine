@@ -139,11 +139,30 @@ The launcher enables WPF software
 rendering for dialogs. The pinned Wine build uses the shared
 `InheritWindowMonitor` export stub to keep menus and popups working.
 
-If the Home Page overlaps the editor, clear **Open Home page on start** in
-**Preferences → System → General**. The optional `AD26_CEF_FALLBACK=1`
-setting seeds the CefSharp preference when the profile has no browser setting.
-Its software rendering flags apply to the embedded browser while CAD uses
-the selected Direct3D renderer.
+### Home Page and browser settings
+
+Altium Designer 26 can show `File not found. (0x80070002)` at startup
+when the WebView2 runtime is missing. The launcher defaults new browser
+preferences to CefSharp and preserves existing choices. On first use with
+the kit's Wine runner, it downloads and verifies Wine Mono 11.3.0 (38 MiB)
+for CefSharp's helper processes. Custom Wine runners need their own Wine Mono.
+Browser software rendering leaves the PCB renderer unchanged.
+
+If WebView2 was already enabled and the error appears, turn off
+**System.UseWebView2** in **Preferences → System → General → Advanced**
+and restart. Set `AD26_CEF_FALLBACK=0` to skip browser initialization and
+the Mono download. This leaves any saved preference in place. If the
+Home Page overlaps the editor, clear **Open Home page on start** in
+**Preferences → System → General**.
+
+### PCB display
+
+In 3D Layout Mode, the orange marker tracks the pointer and can remain at
+its last position when the mouse leaves the canvas. Move the pointer over
+empty canvas to inspect the board. For an image without the marker, press
+**Ctrl+C** in 3D, choose a resolution, and click **OK**. Altium copies the
+[3D snapshot](https://www.altium.com/documentation/altium-designer/pcb/3d-view)
+to the clipboard. This leaves the live rotation controls available.
 
 Altium's translucent Board Insight Heads Up Display can retain pixels from
 the previous PCB view. The Linux launcher defaults it to off when the build
