@@ -115,7 +115,27 @@ over bundled modules.
 
 ## Rendering
 
-WineD3D with OpenGL is the default. The launcher enables WPF software
+The default setting, `ALTIUM_WINE_RENDERER=auto`, tries the bundled patched
+DXVK first. Before starting Designer, the launcher checks that DXVK can
+create a Direct3D 11 device and draw full and partial updates correctly.
+If the check fails, times out, or the DLLs are unavailable or conflict with
+an existing installation, Designer starts with WineD3D over OpenGL.
+See `~/AltiumWineLinux/logs/dxvk-check.*.log` for probe results.
+The check runs at startup and cannot recover a later driver crash.
+
+To override the choice, close Designer and run one of these commands from
+the kit directory. Explicit choices skip the automatic check.
+
+```sh
+ALTIUM_WINE_RENDERER=wined3d bash altium-wine.sh run
+ALTIUM_WINE_RENDERER=dxvk bash altium-wine.sh run
+```
+
+Existing shortcuts keep explicit renderer settings. To restore automatic
+selection in the application menu, run
+`ALTIUM_WINE_RENDERER=auto bash altium-wine.sh launcher`.
+
+The launcher enables WPF software
 rendering for dialogs. The pinned Wine build uses the shared
 `InheritWindowMonitor` export stub to keep menus and popups working.
 
@@ -139,28 +159,32 @@ ALTIUM_WINE_DESKTOP=1280x800 bash altium-wine.sh run
 ALTIUM_WINE_RENDERER=wined3d-vulkan bash altium-wine.sh run
 ```
 
-On a hybrid NVIDIA system with PRIME render offload support, use
-`ALTIUM_WINE_NVIDIA=1 bash altium-wine.sh run`. Run the `launcher` command with
+For WineD3D OpenGL on a hybrid NVIDIA system with PRIME render offload, use
+`ALTIUM_WINE_RENDERER=wined3d ALTIUM_WINE_NVIDIA=1 bash altium-wine.sh run`. Run the `launcher` command with
 the same setting to keep it for application-menu launches.
 
-Stock DXVK 3.1.1 uploads partial GDI redraws from the wrong source row.
-The Linux build uses the kit's existing GDI patch on upstream DXVK.
-Add Meson, Ninja, glslangValidator, and an x86-64 MinGW compiler to `PATH`.
+### Building DXVK from source
 
-```sh
-bash tools/build-linux-dxvk.sh
-ALTIUM_WINE_RENDERER=dxvk bash altium-wine.sh run
-```
+Release kits include the patched DLLs and graphics check. For a source
+checkout, run `bash tools/build-linux-dxvk.sh` with Git, Meson, Ninja,
+glslangValidator and x86-64 MinGW GCC and G++ installed. This applies the
+partial GDI redraw fix to DXVK 3.1.1. A complete local build in
+`$ALTIUM_WINE_ROOT/build/dxvk-linux/output` takes precedence over the kit.
+Use `ALTIUM_WINE_DXVK_DIR` for another directory. Automatic selection requires
+`check-dxvk.exe` alongside the three DLLs.
+
+For packaging, pass the output directory to `make-release.sh --linux-dxvk`.
+The packager also finds it beside the Linux Wine build under
+`build/dxvk-linux/output`.
+
+### Rendering checks
 
 On Intel Iris Xe with Mesa 25.2.8, WineD3D OpenGL sometimes omitted an exposed
 copper perimeter in the 3D view. Patched DXVK rendered the perimeter on the
 same managed PCB with its original 2D polygon visibility. It remained visible
-after switching between 2D, 3D, and the schematic. For application-menu
-launches, set the renderer when regenerating the launcher.
-
-```sh
-ALTIUM_WINE_RENDERER=dxvk bash altium-wine.sh launcher
-```
+after switching between 2D, 3D, and the schematic. On LimeSDR-USB in Lima with Mesa software
+rendering, the gold mounting-hole rings also remained visible under DXVK
+after switching between 2D and 3D.
 
 The probe in `diagnostics/d3d11-gdi-rect.c` passed full and partial uploads
 with WineD3D OpenGL, WineD3D Vulkan, and patched DXVK. The installer modal can

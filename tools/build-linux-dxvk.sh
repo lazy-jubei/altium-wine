@@ -10,7 +10,7 @@ base=b1a1c99ab52b687cf950d62c88bc2fa316b41663
 patch="$kit/patches/dxvk-ad26-gdi.patch"
 gdi=src/d3d11/d3d11_gdi.cpp
 
-for tool in git meson ninja x86_64-w64-mingw32-g++; do
+for tool in git meson ninja x86_64-w64-mingw32-gcc x86_64-w64-mingw32-g++; do
     command -v "$tool" >/dev/null || { printf 'Missing build tool %s\n' "$tool" >&2; exit 1; }
 done
 if ! command -v glslang >/dev/null && ! command -v glslangValidator >/dev/null; then
@@ -37,8 +37,16 @@ stage="$(mktemp -d "$root/.output.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 install -m 644 "$root/build/src/d3d11/d3d11.dll" "$root/build/src/dxgi/dxgi.dll" \
     "$root/build/src/d3d10/d3d10core.dll" "$stage/"
-mkdir -p "$out"
-for dll in d3d11 dxgi d3d10core; do
-    mv -T -- "$stage/$dll.dll" "$out/$dll.dll"
+# Test the actual native DLLs from Wine before choosing DXVK at launch.
+x86_64-w64-mingw32-gcc "$kit/diagnostics/d3d11-gdi-rect.c" -O2 -s -o "$stage/check-dxvk.exe" \
+    -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32
+mkdir -p "$stage/licenses" "$out/licenses"
+install -m 644 "$src/LICENSE" "$stage/licenses/DXVK.txt"
+install -m 644 "$src/subprojects/dxbc-spirv/LICENSE" "$stage/licenses/dxbc-spirv.txt"
+install -m 644 "$src/subprojects/libdisplay-info/LICENSE" "$stage/licenses/libdisplay-info.txt"
+files=(d3d11.dll dxgi.dll d3d10core.dll check-dxvk.exe licenses/{DXVK,dxbc-spirv,libdisplay-info}.txt)
+(cd "$stage" && sha256sum "${files[@]}" > SHA256SUMS)
+for file in "${files[@]}" SHA256SUMS; do
+    mv -T -- "$stage/$file" "$out/$file"
 done
 printf 'Patched DXVK is in %s\n' "$out"

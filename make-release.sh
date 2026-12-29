@@ -3,7 +3,7 @@
 # them (e.g. as GitHub release assets) is a separate, manual step.
 #
 # Usage:  bash make-release.sh --version v1.0 --url BASE_URL --modules DIR
-#                             [--ad26-dxvk DIR] [--linux-modules DIR] [--out DIR]
+#                             [--ad26-dxvk DIR] [--linux-modules DIR] [--linux-dxvk DIR] [--out DIR]
 #
 #   --version  release name, used in the asset file names
 #   --url      where the assets will be downloadable, e.g.
@@ -11,6 +11,7 @@
 #   --modules  output of: bash build-patched-wine.sh --export DIR  (modules and SHA256SUMS)
 #   --ad26-dxvk output of: bash tools/build-ad26-dxvk.sh (default: ~/AltiumWine/build/ad26-dxvk/output)
 #   --linux-modules Linux build-patched-wine.sh output directory (includes matching Wine source in the release)
+#   --linux-dxvk output of tools/build-linux-dxvk.sh (defaults to dxvk-linux/output next to wine-linux-output)
 #   --out      output folder (default: ./dist/VERSION)
 #
 # Output: install.sh (stamped with the URL and checksums), altium-wine-kit-VERSION.tar.gz,
@@ -21,7 +22,7 @@ set -euo pipefail
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERSION="" URL="" MODULES="" OUT=""
-LINUX_MODULES="" LINUX_SOURCE_ARCHIVE=""
+LINUX_MODULES="" LINUX_SOURCE_ARCHIVE="" LINUX_DXVK=""
 AD26_DXVK="${AD26_DXVK_BUILD_ROOT:-${ALTIUM_WINE_ROOT:-$HOME/AltiumWine}/build/ad26-dxvk}/output"
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -30,6 +31,7 @@ while [ $# -gt 0 ]; do
         --modules) MODULES="$2"; shift 2 ;;
         --ad26-dxvk) AD26_DXVK="$2"; shift 2 ;;
         --linux-modules|--linux-gdiplus) LINUX_MODULES="$2"; shift 2 ;;
+        --linux-dxvk) LINUX_DXVK="$2"; shift 2 ;;
         --out)     OUT="$2"; shift 2 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
@@ -50,6 +52,18 @@ done
 ( cd "$AD26_DXVK" && shasum -a 256 d3d11.dll d3d10core.dll | cmp -s - SHA256SUMS ) \
     || { echo "DXVK checksums in $AD26_DXVK don't match" >&2; exit 1; }
 
+# The Linux kit must be usable without a compiler or a second download.
+if [ -z "$LINUX_DXVK" ]; then
+    if [ -n "$LINUX_MODULES" ]; then
+        LINUX_DXVK="$(dirname "$LINUX_MODULES")/dxvk-linux/output"
+    else
+        LINUX_DXVK="${ALTIUM_WINE_ROOT:-$HOME/AltiumWineLinux}/build/dxvk-linux/output"
+    fi
+fi
+linux_dxvk_files=(d3d11.dll dxgi.dll d3d10core.dll check-dxvk.exe licenses/{DXVK,dxbc-spirv,libdisplay-info}.txt)
+( cd "$LINUX_DXVK" && shasum -a 256 "${linux_dxvk_files[@]}" | cmp -s - SHA256SUMS ) \
+    || { echo "Missing or invalid Linux DXVK. Run tools/build-linux-dxvk.sh on Linux and pass --linux-dxvk DIR." >&2; exit 1; }
+
 # The app that setup installs is signed once, here, so users never handle a certificate.
 APP_TGZ="$KIT_DIR/tools/app/signed-app.tar.gz"
 APP_CHECK="$(mktemp -d)"
@@ -68,7 +82,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/kit"
 ( cd "$KIT_DIR" && tar -cf - --exclude ./logs --exclude ./dist --exclude ./config.local.sh \
     --exclude ./.git --exclude ./.github --exclude ./__pycache__ \
-    --exclude ./renderers/ad26-dxvk-intel --exclude ./modules/linux-gdiplus --exclude ./modules/linux --exclude ./modules/ad26-models \
+    --exclude ./renderers/ad26-dxvk-intel --exclude ./renderers/ad26-dxvk-linux --exclude ./modules/linux-gdiplus --exclude ./modules/linux --exclude ./modules/ad26-models \
     --exclude '.DS_Store' --exclude '*.bak' --exclude '*.pyc' --exclude '*.out' \
     --exclude './tools/VaultDpiFix/bin' --exclude './tools/VaultDpiFix/obj' \
     --exclude './diagnostics/VaultCodecCheck/bin' --exclude './diagnostics/VaultCodecCheck/obj' . ) | tar -xf - -C "$STAGE/kit"
@@ -77,6 +91,11 @@ DXVK_STAGE="$STAGE/kit/renderers/ad26-dxvk-intel"
 mkdir -p "$DXVK_STAGE/licenses"
 cp "$AD26_DXVK/d3d11.dll" "$AD26_DXVK/d3d10core.dll" "$AD26_DXVK/SHA256SUMS" "$DXVK_STAGE/"
 cp "$AD26_DXVK/licenses/DXVK.txt" "$DXVK_STAGE/licenses/"
+LINUX_DXVK_STAGE="$STAGE/kit/renderers/ad26-dxvk-linux"
+mkdir -p "$LINUX_DXVK_STAGE/licenses"
+for file in "${linux_dxvk_files[@]}" SHA256SUMS; do
+    cp "$LINUX_DXVK/$file" "$LINUX_DXVK_STAGE/$file"
+done
 # These Windows PE files are portable. Linux installs only the kit archive.
 mkdir -p "$STAGE/kit/modules/ad26-models"
 cp "$MODULES/ad26-models.dll" "$MODULES/ad26-models-loader.exe" "$STAGE/kit/modules/ad26-models/"

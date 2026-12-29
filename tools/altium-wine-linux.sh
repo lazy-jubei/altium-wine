@@ -25,7 +25,8 @@ Altium Designer on Linux (x86-64)
 PATH can be an online setup executable, an offline ZIP, or an extracted setup folder.
 ALTIUM_WINE_ROOT defaults to ~/AltiumWineLinux.
 ALTIUM_WINE_BIN selects another Wine executable. Use a separate root to test it.
-ALTIUM_WINE_RENDERER selects wined3d (default), wined3d-vulkan, or patched dxvk for X2.EXE.
+X2.EXE tries patched DXVK first and falls back to WineD3D OpenGL.
+ALTIUM_WINE_RENDERER selects auto (default), dxvk, wined3d, or wined3d-vulkan.
 AD26_PARALLEL_MODELS=0 disables multi-core model loading for Designer 26.
 ALTIUM_WINE_NVIDIA=1 enables NVIDIA PRIME offload for WineD3D with OpenGL.
 ALTIUM_WINE_INSTALL_DESKTOP defaults to native; use 1280x800 for a Wine desktop.
@@ -400,25 +401,68 @@ prepare_browser_bridge() {
     fi
 }
 
+# Load native DLLs only in the probe. A WineD3D fallback inside the test would
+# otherwise look like Vulkan support. The editor has not started at this point.
+check_dxvk() (
+    local dir="$1" log
+    [[ -s "$dir/check-dxvk.exe" ]] || return 1
+    log="$(mktemp --suffix=.log "$LOGS/dxvk-check.XXXXXX")" || return 1
+    WINEDLLOVERRIDES="dxgi,d3d11,d3d10core=n;winedbg.exe=d" WINEDEBUG=-all \
+        DXVK_LOG_LEVEL=error DXVK_LOG_PATH=none \
+        timeout --foreground -k 2 20 "$WINE" "$dir/check-dxvk.exe" >"$log" 2>&1 &&
+        grep -q '^D3D11 redraw check passed' "$log"
+)
+
+# Only replace symlinks to our own builds or versioned release kits. Preserve
+# foreign DLLs and validate the complete set before changing the directory.
+stage_dxvk() {
+    local directory="$1" dxvk="$2" dll path link
+    local files=(dxgi.dll d3d11.dll d3d10core.dll) replace=()
+    for dll in "${files[@]}"; do
+        path="$directory/$dll"
+        if [[ -L $path ]]; then
+            link="$(readlink -- "$path")" || return 1
+            case "$link" in
+                "$ROOT/build/dxvk-linux/output/$dll"|"$ROOT/kits/"v*/renderers/ad26-dxvk-linux/"$dll")
+                    if [[ $link != "$dxvk/$dll" ]]; then replace+=("$dll"); fi
+                    continue ;;
+            esac
+        fi
+        if [[ -e $path || -L $path ]]; then
+            cmp -s "$dxvk/$dll" "$path" || { echo "Different $dll in $directory" >&2; return 1; }
+        fi
+    done
+    for dll in "${replace[@]}"; do
+        ln -sfT -- "$dxvk/$dll" "$directory/$dll" || return 1
+    done
+    for dll in "${files[@]}"; do
+        path="$directory/$dll"
+        [[ -e $path ]] || ln -sT -- "$dxvk/$dll" "$path" || cmp -s "$dxvk/$dll" "$path" || return 1
+    done
+}
+
 select_renderer() {
-    local directory="$1" choice="$2" dll
-    local dxvk="${ALTIUM_WINE_DXVK_DIR:-$ROOT/build/dxvk-linux/output}"
-    case "$choice" in
-        dxvk)
-            dxvk="$(realpath -m -- "$dxvk")"
-            for dll in dxgi.dll d3d11.dll d3d10core.dll; do
-                [[ -s "$dxvk/$dll" ]] || die "Build patched DXVK with tools/build-linux-dxvk.sh first."
-                if [[ -e "$directory/$dll" || -L "$directory/$dll" ]]; then
-                    cmp -s "$dxvk/$dll" "$directory/$dll" || die "Different $dll in $directory. Use ALTIUM_WINE_RENDERER=wined3d."
-                fi
-            done
-            for dll in dxgi.dll d3d11.dll d3d10core.dll; do
-                [[ -e "$directory/$dll" ]] || ln -sT -- "$dxvk/$dll" "$directory/$dll" ||
-                    cmp -s "$dxvk/$dll" "$directory/$dll" || die "Could not stage $dll"
-            done
+    local directory="$1" choice="$2" dxvk
+    if [[ $choice = auto || $choice = dxvk ]]; then
+        dxvk="${ALTIUM_WINE_DXVK_DIR:-$ROOT/build/dxvk-linux/output}"
+        if [[ -z ${ALTIUM_WINE_DXVK_DIR:-} && ! -s $dxvk/check-dxvk.exe &&
+              -d $KIT_DIR/renderers/ad26-dxvk-linux ]]; then
+            dxvk="$KIT_DIR/renderers/ad26-dxvk-linux"
+        fi
+        if dxvk="$(realpath -m -- "$dxvk")" &&
+           [[ -s $dxvk/dxgi.dll && -s $dxvk/d3d11.dll && -s $dxvk/d3d10core.dll ]] &&
+           { [[ $choice = dxvk ]] || check_dxvk "$dxvk"; } &&
+           stage_dxvk "$directory" "$dxvk"; then
             export WINEDLLOVERRIDES="dxgi,d3d11,d3d10core=n,b${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
             export DXVK_LOG_PATH="${DXVK_LOG_PATH:-$LOGS}"
-            ;;
+            echo 'Altium graphics: patched DXVK (Vulkan)' >&2
+            return 0
+        fi
+        [[ $choice = auto ]] || die 'Cannot stage DXVK. Check the DLLs or use ALTIUM_WINE_RENDERER=wined3d.'
+        echo 'Altium graphics: DXVK unavailable, using WineD3D (OpenGL).' >&2
+        choice=wined3d
+    fi
+    case "$choice" in
         wined3d|wined3d-vulkan)
             export WINEDLLOVERRIDES="dxgi,d3d11,d3d10core=b${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
             local backend=opengl
@@ -428,7 +472,7 @@ select_renderer() {
                 export __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia
             fi
             ;;
-        *) die "Unknown renderer: $choice (choose wined3d, wined3d-vulkan, or dxvk)" ;;
+        *) die "Unknown renderer: $choice (choose auto, wined3d, wined3d-vulkan, or dxvk)" ;;
     esac
 }
 
@@ -468,7 +512,7 @@ run_altium() {
         if [[ ${AD26_CEF_SOFTWARE_RENDERING:-${AD26_CEF_FALLBACK:-0}} = 1 ]]; then
             arguments+=(--disable-gpu --disable-gpu-compositing --in-process-gpu)
         fi
-        select_renderer "$(dirname "$exe")" "${ALTIUM_WINE_RENDERER:-wined3d}"
+        select_renderer "$(dirname "$exe")" "${ALTIUM_WINE_RENDERER:-auto}"
     fi
     for arg do
         if [[ -e $arg ]]; then

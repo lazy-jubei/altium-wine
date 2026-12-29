@@ -95,3 +95,8 @@ GNU LGPL 2.1 or later. Source: Wine merge request 11538.
 Patch 0053 retains the Wine Staging 11.16 Win32u baseline by Alistair
 Leslie-Hughes, Gabriel Ivăncescu and Dmitry Timoshkov, under LGPL 2.1 or later.
 Original author, commit and patchset references are preserved in the patch.
+
+The Linux kit ships DXVK 3.1.1 (b1a1c99ab52b687cf950d62c88bc2fa316b41663)
+from https://github.com/doitsujin/dxvk with the GDI redraw change in
+patches/dxvk-ad26-gdi.patch. DXVK, dxbc-spirv and libdisplay-info license
+notices are in renderers/ad26-dxvk-linux/licenses/.

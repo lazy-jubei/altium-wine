@@ -53,6 +53,12 @@ int main(void)
         printf("Device failed %#lx\n", hr);
         goto done;
     }
+    if (level < D3D_FEATURE_LEVEL_11_0)
+    {
+        printf("Altium requires Direct3D feature level 11.0 (got %#x)\n", level);
+        hr = E_FAIL;
+        goto done;
+    }
     desc.Width = desc.Height = 16;
     desc.MipLevels = desc.ArraySize = 1;
     desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -128,5 +134,7 @@ done:
         ID3D11Device_Release(device);
     if (rc == 2)
         printf("API failure %#lx\n", hr);
+    if (!rc)
+        puts("D3D11 redraw check passed");
     return rc;
 }

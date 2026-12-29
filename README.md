@@ -37,6 +37,8 @@ For an existing installation, rerun the command above and choose **Update**.
 The installed kit also supports `altium-wine.sh update` and
 `altium-wine.sh update --check`. [Linux setup guide](docs/linux.md)
 
+Linux uses **patched DXVK** by default. If Vulkan is unavailable or the graphics check fails, the launcher automatically uses **WineD3D with OpenGL**. To force OpenGL, run `ALTIUM_WINE_RENDERER=wined3d bash ~/AltiumWineLinux/kits/current/altium-wine.sh run`.
+
 ![Altium Designer setup window on Linux](docs/screenshots/linux-setup-window.png)
 
 ### macOS
