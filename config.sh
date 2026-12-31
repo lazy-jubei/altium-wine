@@ -90,8 +90,9 @@ AD26_PARALLEL_MODELS="${AD26_PARALLEL_MODELS:-1}"
 AD26_RENDERER="${AD26_RENDERER:-dxvk}"
 # Verified Intel/DXVK schematic tile+continuity profile (review build, opt-in).
 AD26_SCHEMATIC_IMPROVEMENTS="${AD26_SCHEMATIC_IMPROVEMENTS:-0}"
-# Experimental AMD Navi21/MoltenVK depth-state transition split; off by default.
-AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT:-0}"
+# Exact verified Intel AD26 DXVK pair: guarded AMD Navi21/MoltenVK mitigation.
+# Default on for the verified profile; set 0 to keep original unsplit behavior.
+AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT-1}"
 # Exact-profile Apple Open picker (macOS 15+, matched release payload only).
 # Review build stays off until normal canonical launcher QA succeeds.
 AD26_NATIVE_OPEN="${AD26_NATIVE_OPEN:-0}"

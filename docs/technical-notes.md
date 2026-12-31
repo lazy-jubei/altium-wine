@@ -808,8 +808,8 @@ AD26_DXVK_DIR="$HOME/AltiumWine/build/ad26-dxvk/output"
 
 The launcher stages and verifies the matched D3D11/D3D10core pair, refuses
 open renderers or interrupted updates, and converts local document paths
-to Windows paths before passing them to Altium. See the [optional AMD depth
-transition review](amd-mvk-depth-transition-preview.md) for the default-off
+to Windows paths before passing them to Altium. See the [guarded AMD depth
+transition review](amd-mvk-depth-transition-preview.md) for the exact default-eligible
 profile, limitations, and pair recovery guidance.
 
 ### Exposed 3D copper with DXVK on Intel Macs

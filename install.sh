@@ -20,6 +20,7 @@
 #   --terminal               ask in Terminal instead of opening the setup window
 #
 # The macOS kit installs into its own directory and may install system prerequisites.
+# AD26_AMD_VIA_SPLIT=0 disables the guarded Intel AMD/MoltenVK mitigation.
 # Re-running updates the kit and patched Wine and keeps your Altium install.
 # Written for macOS's /bin/bash 3.2. The whole script is one function, called on the last line,
 # so `curl | bash` never runs a half-downloaded script.
@@ -212,6 +213,7 @@ main() {
     echo "                     Microsoft fonts via winetricks"
     [ $skip_altium = 0 ] && echo "  Altium installer:  $altium_src"
     [ $launcher = 1 ] && echo "  Launcher:          ~/Applications/Altium Designer.app"
+    echo "  AMD via mitigation: default only on the verified Intel AD26/DXVK profile (opt out in config.local.sh)"
     echo
     echo "  Altium doesn't support Wine; this is unofficial. You need your own Altium license."
     echo

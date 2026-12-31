@@ -19,12 +19,13 @@
 #   uninstall     move WORK_ROOT (Wine, prefix, Altium, downloads) and the launcher to the Trash
 #   help
 #
+# AD26_AMD_VIA_SPLIT=0 disables the default guarded Intel AMD/MoltenVK via mitigation.
 # Every command writes logs to ./logs; logs/LATEST-summary.txt is the short version.
 # Written for macOS's stock /bin/bash 3.2 (no bash-4 features).
 
 set -u
 
-# The public opt-in is mapped only by the verified AD26 launch route.
+# The public setting is mapped only by the verified AD26 launch route.
 unset DXVK_AD26_VIA_SEMANTIC_SPLIT DXVK_AMD_MVK_DEPTH_TRANSITION_SPLIT
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,10 +54,13 @@ WINEDEBUG_INSTALL="+timestamp,+pid,+tid,+seh,+loaddll,+process"
 WINEDEBUG_RUN="+timestamp,+pid,+tid,+seh,+loaddll"
 USE_PATCHED_WINE=0
 DWM_COMPOSITION_OFF=0
+ad26_external_via_off=0; [ "${AD26_AMD_VIA_SPLIT-}" != 0 ] || ad26_external_via_off=1
 # shellcheck source=config.sh
 [ -f "$KIT_DIR/config.sh" ] && . "$KIT_DIR/config.sh"
 # Machine-specific settings (written by install.sh, kept across kit updates).
 [ -f "$KIT_DIR/config.local.sh" ] && . "$KIT_DIR/config.local.sh"
+[ "$ad26_external_via_off" != 1 ] || AD26_AMD_VIA_SPLIT=0
+unset ad26_external_via_off
 ad26_depth_transition_clear
 WORK_ROOT="${ALTIUM_WINE_ROOT:-$WORK_ROOT}"
 
@@ -1636,7 +1640,7 @@ cmd_uninstall() {  # the kit's install.sh closes Altium and moves the installati
     exec bash "$KIT_DIR/install.sh" "${args[@]}"
 }
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 main() {
     echo "# altium-wine.sh $*  ($(date); kit: $KIT_DIR)"

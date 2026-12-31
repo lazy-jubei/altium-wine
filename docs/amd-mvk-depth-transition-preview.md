@@ -1,10 +1,10 @@
-# Optional AMD/MoltenVK depth-transition mitigation (source review)
+# Guarded AMD/MoltenVK depth-transition mitigation
 
 This source review replaces the narrower AD26 shader-fingerprint workaround
 from v1.6.2-rc1 with a state-based render-pass transition guard. The public
-configuration stays **off by default**: `AD26_AMD_VIA_SPLIT=1` selects
+configuration is **on by default only for the exact verified profile**: the default `AD26_AMD_VIA_SPLIT=1` selects
 `DXVK_AMD_MVK_DEPTH_TRANSITION_SPLIT=1` only through the verified native
-Intel Mac, AD26 26.12.2.9, DXVK launcher profile. The old internal variable is
+Intel Mac, AD26 26.12.2.9, DXVK launcher profile and exact verified RC2 D3D11/D3D10core binary pair. Other/custom/unverified pairs remain stock. The old internal variable is
 cleared; DXMT, AD17, Apple Silicon and the kit's other launch paths do not
 inherit either variable. The separate schematic opt-in is unchanged.
 
@@ -50,9 +50,7 @@ visually passed 20 redraws with no diagnostic readback. Schematic panning
 observed 47.88 compositor content changes/s at 47.5 input events/s with the
 guard on, and 47.30 changes/s at 47.2 inputs/s with it off (not monitor FPS);
 no observed panning regression in that matched test. These results do not
-claim universal coverage, other GPUs, or a guaranteed fix. The exact
-release launcher/pair install still needs ordinary entry-point QA before
-packaging or deployment.
+claim universal coverage, other GPUs, or a guaranteed fix. The default setting does not relax any GPU/backend or render-state checks. The exact launch-time pair admission additionally requires both verified installed renderer hashes.
 
 ## Rebuilding and rollback
 

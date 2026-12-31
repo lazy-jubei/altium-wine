@@ -30,6 +30,8 @@ Installs to `~/AltiumWine` and `~/Applications/Altium Designer.app`. Xcode is no
 
 Installs to `~/AltiumWineLinux` and adds **Altium Designer** to your application menu. [Linux setup guide](docs/linux.md)
 
+On the verified Intel AD26/DXVK configuration, the tightly scoped AMD Navi21/MoltenVK via mitigation is on by default. Other GPUs, backends and unverified renderer pairs retain original behavior. Set `AD26_AMD_VIA_SPLIT=0` in local configuration (or the launch environment) to opt out.
+
 Linux uses **patched DXVK** by default. If Vulkan is unavailable or the graphics check fails, the launcher automatically uses **WineD3D with OpenGL**. To force OpenGL, run `ALTIUM_WINE_RENDERER=wined3d bash ~/AltiumWineLinux/kits/current/altium-wine.sh run`.
 
 ![Altium Designer setup window on Linux](docs/screenshots/linux-setup-window.png)
