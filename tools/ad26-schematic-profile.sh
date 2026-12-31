@@ -1,6 +1,6 @@
 # Source-only policy; public opt-in and verified launcher profile.
 # Exact Altium Designer 26.12.2.9 X2.EXE used in Intel/DXVK review.
-AD26_SCHEMATIC_PROFILE_SHA256=03fe9e6b4bc135b0854e632ebd7e2a183183e4c2744cd6ec2f315a960707841d
+readonly AD26_SCHEMATIC_PROFILE_SHA256=03fe9e6b4bc135b0854e632ebd7e2a183183e4c2744cd6ec2f315a960707841d
 ad26_schematic_profile_allowed() { # opt-in, arch, arm64, translated, vendor, renderer, readback, latch, sha
     [ "$1" = 1 ] && [ "$2" = x86_64 ] &&
         { [ -z "$3" ] || [ "$3" = 0 ]; } &&
