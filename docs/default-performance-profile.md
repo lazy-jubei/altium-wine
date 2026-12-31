@@ -32,12 +32,16 @@ Keep `AD26_RENDERER=dxvk`, `AD26_WPF_HARDWARE=auto`, and
 `RETINA_MODE=auto`; these choices already reflect the existing supported
 renderer and capability checks, not a switch to force experimental modes.
 
-## Deliberately unchanged experiments and alternate workflows
+## Native Open (RC5)
 
-- `AD26_NATIVE_OPEN=0`: exact modern Open picker remains separately
-  opt-in. The canonical Windows-fallback result has not yet established
-  reliable visible stock dialog recovery in all cases; Save/legacy remain
-  stock and new host profiles need validation.
+- `AD26_NATIVE_OPEN=1` and `AD26_NATIVE_OPEN_LAZY_DESKTOP=1` are requested
+  by default only within the exact tested genuine Intel macOS 15+ editor
+  and signed helper/module guard. Actual canonical Open and Cancel passed
+  for both native and explicitly selected Windows dialogs. Explicit `0`
+  disables the corresponding option. Apple Silicon/Rosetta and editor or
+  payload mismatches remain stock; Save and legacy are unchanged.
+
+## Deliberately unchanged experiments and alternate workflows
 - `AD17_DXVK=0` (when unset), `DWM_COMPOSITION_OFF=0` and alternative
   graphics/debug modes remain explicit review or user choices. Do not force
   tracing, alternate upload experiments, readback or handoff diagnostics.

@@ -1,13 +1,13 @@
-# Native Apple Open picker — RC3 prerelease review
+# Native Apple Open picker — RC5 compatibility preview
 
-Native Open for exact modern X2 Altium profile only, macOS 15 or newer.
-Temporary canonical-app smoke passed; normal package install QA remains
-pending. Default AD26_NATIVE_OPEN=0. Opt-in for exact review testing, not an entitlement
-or access control change. Unsupported OS/editor, unverified payload,
-unrecognized profile, or canceled native dialog retains ordinary stock
-behavior. Existing PCB Save candidate remains independently tested in
-isolated QA, but this package explicitly refuses ALL Save and legacy
-profiles even if their older prototype flags are set.
+Native Open defaults on only for the verified genuine Intel macOS 15+ host,
+exact Altium Designer 26.12.2 editor SHA, the signed helper and the matched
+x64 comdlg32/shell32 payload. Set `AD26_NATIVE_OPEN=0` to opt out.
+`AD26_NATIVE_OPEN_LAZY_DESKTOP=0` retains stock eager Desktop expansion on
+helper-requested Windows fallback. Apple Silicon/Rosetta, other editors,
+unknown profiles and mismatched payloads remain stock. Native Cancel is a
+cancellation, not a second Windows dialog. All Save and legacy paths remain
+stock. No license, account, or access-control changes.
 
 ## Evidence
 
@@ -35,9 +35,18 @@ repeated Ctrl+O after focusing the project canvas; fixture hashes unchanged.
 Explicit Windows fallback returned the expected E_NOTIMPL but the stock
 picker did not visibly reappear on that canonical test (pre-existing stock
 dialog issue). Isolated stock fallback did preserve selection, type and folder.
-Keep public setting opt-in pending package verification and further fallback
-QA. No claim signed-in cloud, virtual namespace, arbitrary filter, legacy
-or Save support.
+RC5 normal signed canonical update and actual licensed GUI passed: native
+Apple Open selected a disposable SchDoc, native Cancel returned to its
+editor; explicit Use Windows dialog opened the real stock chooser with
+Desktop collapsed and preserved initial folder/type, accepted a disposable
+PcbDoc into the actual PCB editor; a separate fallback Cancel returned to
+that editor. The two helper result4 traces entered the deferred root path
+in 209 and 221 ms respectively; no second dialog or Desktop access was
+required. Both fixture digests and signed app executables remained unchanged.
+The ordinary RC4 rollback restored exact configuration and modules; the
+editor required a prefix-scoped stop after the normal Quit shortcut did not
+exit. No claim signed-in cloud, virtual namespace, arbitrary filter, legacy,
+Save or Apple Silicon native picker support.
 
 ## Source/build
 
@@ -71,7 +80,7 @@ import/delay-import/export/load-config metadata and 1146 resource entries
 are exact. No runtime references into removed regions. Run llvm-strip
 --strip-debug with a separate output path, then verify-open-only-strip.py
 against the exact original and derivative; never replace the known tested
-original. Ordinary packaged launch QA for the stripped derivative pending.
+original. This is the historical RC3 derivative; RC5 replaces it with the paired build below.
 All 1146 stock resource entries identical, all 28 exports names/ordinals
 identical. Tests passed for exact digest/synthetic negative cases,
 12 malformed reference refusals, original PCB guard 21 cases and
@@ -95,16 +104,16 @@ Canonical main app archive remains byte-identical to RC2.
 Normal make-release accepts paired inputs:
     --native-open-helper HELPER_PAIR_DIRECTORY
     --native-open-source VERIFIED_WINE_11_16_TAR_XZ
-Input modules must include exact reviewed comdlg32.dll and its SHA256SUMS
-entry. Partial/missing payload or mismatched source refused. Only x64
-module added to macOS module archive; helper pair included in
+Input modules must include exact reviewed comdlg32.dll and shell32.dll and
+their SHA256SUMS entries. Partial/missing payload or mismatched source refused.
+Only these two x64 modules are replaced in the macOS module archive; helper pair included in
 kit/modules/ad-native-picker, corresponding source in release checksum
-manifest. All existing RC2 module hashes remain identical, Linux assets
-unchanged and no new app installed. Build-patched-wine verifies exact
-stock donor and signed helper/PE, copies only x64 comdlg32 into normal
-builtin location, records installed hash in PATCHES and supports export.
+manifest. Other RC4 module binary hashes remain identical, Linux assets
+unchanged and no new app identity installed. Build-patched-wine verifies exact
+stock donors and signed helper/PE pair, copies the x64 pair into normal
+builtin locations, records installed hashes in PATCHES and supports export.
 No prefix DLL override. Source-only build lacking matched payload
-keeps stock dialog. Main release package/installer is not pushed here.
+keeps stock dialog.
 
 Private package can be tested using normal supported installer in place
 only with existing user authorization: keep editor/server idle, back
@@ -115,20 +124,16 @@ installer reuses verified cached archives; its network downloader still
 requires HTTPS. Do not loosen transport verification. Run normal
 terminal skip-Altium update with existing root and --no-launcher to
 retain canonical signed app, existing prefix/designs and identity.
-Opt-in process-local AD26_NATIVE_OPEN=1 through canonical launcher for
-disposable local project/SchDoc/PcbDoc Open, Cancel, CAM and explicit
-Windows fallback; check Save is still stock. Process-local
-AD26_NATIVE_OPEN=0 (or default) disables native helper. Do not add
+The guarded default enables exact-profile native Open and lazy fallback;
+explicit `AD26_NATIVE_OPEN=0` disables the native helper, and
+`AD26_NATIVE_OPEN_LAZY_DESKTOP=0` disables only the lazy fallback. Do not add
 global permission changes, force new app identity, or write designs.
 If wrong profile or system access issue, Windows fallback unchanged;
 initial directory callback may still access its Windows ShellItem
 before the host panel opens. This is not a means to avoid OS consent.
 
-Rollback: close exact editor/server normally; disable opt-in.
-Reinstall verified previous RC2 kit via its standard cached installer,
-then explicitly refresh normal Wine bundle using that kit's existing
-build-patched-wine.sh --modules path for exact previous RC2 modules
-(the old manifest subset check alone may leave the newly added file).
-Restore preserved config if changed, verify previous stock x64
-comdlg32 SHA and canonical signed app identity; leave prefix/project
-files untouched. No upgrade or rollback performed by this review.
+Rollback to RC4: close the editor and exact server, restore preserved local
+config and reinstall the verified previous RC4 kit using its standard
+cached installer with `--skip-altium`. Verify both previous x64 module
+digests and canonical signed app identity, and check disposable documents
+remain unchanged. The normal installer refreshes the existing prefix.

@@ -193,9 +193,9 @@ helper source and build recipe, and the repository's LGPL notice/license.
 The input resource donor is Wine, not a proprietary Altium file.
 
 
-### Review-only paired Open fallback Desktop deferral
+### Paired Open fallback Desktop deferral (RC5)
 
-The next private QA candidate adds `tools/ad-native-picker/review-lazy-desktop-fallback.patch`
+The RC5 candidate adds `tools/ad-native-picker/review-lazy-desktop-fallback.patch`
 after the exact Open-only chain, affecting only x86_64 `comdlg32` and `shell32`.
 Build with `tools/ad-native-picker/build-lazy-desktop-pair.py` against the exact
 reviewed Wine 11.16 source, configured matching objects, prior Open-only
@@ -207,8 +207,9 @@ imports/relocations and no new private path tokens. Shell32's four source
 labels were rebuilt using a deterministic public source-prefix mapping; then
 both modules' trailing debug data was stripped.
 
-`AD26_NATIVE_OPEN_LAZY_DESKTOP=0` is the default. Opt-in only on genuine Intel
-with the exact native Open payload, MacOS 15+ and `AD26_NATIVE_OPEN=1`.
+`AD26_NATIVE_OPEN_LAZY_DESKTOP=1` is the guarded default (explicit 0 opts
+out), only on genuine Intel with the exact tested editor SHA and native
+Open payload, macOS 15+ and `AD26_NATIVE_OPEN=1`.
 The stock dialog remains available. Only a helper-requested stock return4
 from the already-admitted modern Open profile defers initial Desktop root
 expansion; automatic helper refusal remains eager stock. Desktop stays
@@ -216,6 +217,8 @@ visible and explicit expansion/selection still uses ordinary Wine. Synthetic
 actual GUI tests showed eager Desktop without the option, zero eager directory
 opens with it, explicit expansion and selection, successful Open and Cancel;
 a simulated helper result4 reached the real stock dialog, while result2 stayed
-stock. Real native button interaction and licensed CAD fallback have not yet
-been independently verified. This is not a confirmed fix for user Desktop I/O
-nor permission mediation; keep both options off as shipped until actual QA.
+stock. Actual licensed canonical GUI then passed the real native button
+interaction, stock Open and Cancel, native Open and Cancel with unchanged
+disposable documents. This addresses eager root enumeration, not arbitrary
+Desktop I/O or permission mediation. Unsupported hosts and profiles remain
+stock; Apple Silicon has not been validated for native Open.

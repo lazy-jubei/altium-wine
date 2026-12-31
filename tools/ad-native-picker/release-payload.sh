@@ -34,7 +34,15 @@ ad_native_open_verify_payload() {
         ad_native_open_verify_helper "$3"
 }
 
-# Separate default-off review gate. All values explicit for pure policy tests.
+# Exact genuine Intel host admission; all inputs explicit for pure policy tests.
+ad_native_open_editor_sha=03fe9e6b4bc135b0854e632ebd7e2a183183e4c2744cd6ec2f315a960707841d
+ad_native_open_profile_admitted() {
+    ad_native_open_lazy_admitted "$1" "$2" "$3" "$4" "$5" &&
+        [[ "$6" =~ ^[0-9]+$ ]] && [ "$6" -ge 15 ] &&
+        [ "$7" = "$ad_native_open_editor_sha" ]
+}
+
+# Shared host gate; optional sysctl names may be absent on actual Intel.
 ad_native_open_lazy_admitted() {
     [ "$1" = 1 ] && [ "$2" = x86_64 ] && [ "$3" = GenuineIntel ] &&
         [ "$4" != 1 ] && [ "$5" != 1 ]

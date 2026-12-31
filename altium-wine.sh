@@ -1043,14 +1043,20 @@ ad26_native_open_clear() {
 }
 ad26_native_open_configure() {
     ad26_native_open_clear
-    [ "${AD26_NATIVE_OPEN:-0}" = 1 ] || return 0
+    [ "${AD26_NATIVE_OPEN-1}" = 1 ] || return 0
     case "${1##*/}" in X2.EXE|x2.exe) ;; *) return 0;; esac
     [ "$(uname -s)" = Darwin ] || return 0
-    local major helper="$KIT_DIR/modules/ad-native-picker"
+    local major helper="$KIT_DIR/modules/ad-native-picker" arch vendor arm translated editor_sha
     major="$(/usr/bin/sw_vers -productVersion | cut -d. -f1)"
-    case "$major" in ''|*[!0-9]*) return 0;; esac
-    [ "$major" -ge 15 ] || return 0
     . "$KIT_DIR/tools/ad-native-picker/release-payload.sh"
+    arch="$(uname -m)"
+    vendor="$(/usr/sbin/sysctl -n machdep.cpu.vendor 2>/dev/null || true)"
+    arm="$(/usr/sbin/sysctl -in hw.optional.arm64 2>/dev/null || true)"
+    translated="$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)"
+    ad_native_open_lazy_admitted 1 "$arch" "$vendor" "$arm" "$translated" || return 0
+    [ -f "$1" ] && [ ! -L "$1" ] || return 0
+    editor_sha="$(shasum -a 256 < "$1" | cut -d ' ' -f 1)"
+    ad_native_open_profile_admitted "${AD26_NATIVE_OPEN-1}" "$arch" "$vendor" "$arm" "$translated" "$major" "$editor_sha" || return 0
     if ! ad_native_open_verify_payload "${WINE_BIN_DIR%/bin}/lib/wine/x86_64-windows/comdlg32.dll" \
         "${WINE_BIN_DIR%/bin}/lib/wine/x86_64-windows/shell32.dll" "$helper"; then
         warn "Exact native Open payload unavailable or unverified; keeping Windows dialog"
@@ -1058,10 +1064,7 @@ ad26_native_open_configure() {
     fi
     export WINE_MAC_FILE_DIALOG_HELPER="$helper/ad-native-picker"
     export WINE_MAC_FILE_DIALOG_INTERACTIVE=1 WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT=1
-    if ad_native_open_lazy_admitted "${AD26_NATIVE_OPEN_LAZY_DESKTOP:-0}" "$(uname -m)" \
-       "$(/usr/sbin/sysctl -n machdep.cpu.vendor 2>/dev/null || true)" \
-       "$(/usr/sbin/sysctl -in hw.optional.arm64 2>/dev/null || true)" \
-       "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)"; then
+    if ad_native_open_lazy_admitted "${AD26_NATIVE_OPEN_LAZY_DESKTOP-1}" "$arch" "$vendor" "$arm" "$translated"; then
         export WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP=1
     fi
 }

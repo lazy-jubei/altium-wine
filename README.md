@@ -77,3 +77,14 @@ bash install.sh --build-from-source --altium-installer /path/to/setup
 - [Linux setup guide](docs/linux.md)
 - [Technical notes, patches, and troubleshooting](docs/technical-notes.md)
 - [Wine sources and build details](docs/wine-sources.md)
+
+### macOS native Open (RC5 preview)
+
+The Apple chooser is enabled by default only for the verified genuine Intel
+macOS 15+ Altium 26.12.2 editor and matched signed helper/Wine payload.
+Its explicit **Use Windows dialog…** route opens the original Windows
+chooser without initially expanding Desktop; explicit Desktop navigation
+remains available. Set `AD26_NATIVE_OPEN=0` or
+`AD26_NATIVE_OPEN_LAZY_DESKTOP=0` in `config.local.sh` to opt out of either
+behavior. Unsupported hosts/editors, Save and legacy dialogs remain stock.
+See [native Open QA and limitations](docs/native-apple-open-picker.md).
