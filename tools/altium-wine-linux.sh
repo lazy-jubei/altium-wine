@@ -2,6 +2,9 @@
 # Linux entry point, called by the kit's install.sh and altium-wine.sh.
 set -euo pipefail
 
+# This Mac-only launcher opt-in must not leak into Linux entry points.
+unset DXVK_AD26_VIA_SEMANTIC_SPLIT DXVK_AMD_MVK_DEPTH_TRANSITION_SPLIT
+
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 . "$KIT_DIR/tools/altium-prefix.sh"
 

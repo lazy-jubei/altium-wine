@@ -90,7 +90,7 @@ AD26_PARALLEL_MODELS="${AD26_PARALLEL_MODELS:-1}"
 AD26_RENDERER="${AD26_RENDERER:-dxvk}"
 # Verified Intel/DXVK schematic tile+continuity profile (review build, opt-in).
 AD26_SCHEMATIC_IMPROVEMENTS="${AD26_SCHEMATIC_IMPROVEMENTS:-0}"
-# Experimental AMD Navi21/MoltenVK 1.4.0 2D via-speckle pass split; off by default.
+# Experimental AMD Navi21/MoltenVK depth-state transition split; off by default.
 AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT:-0}"
 AD26_D2D_PRIMITIVE_CACHE="${AD26_D2D_PRIMITIVE_CACHE:-1}"
 AD26_D2D_BATCH="${AD26_D2D_BATCH:-1}"

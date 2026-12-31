@@ -1,319 +1,339 @@
---- a/src/dxvk/dxvk_context.cpp
-+++ b/src/dxvk/dxvk_context.cpp
+diff -urN baseline/src/dxvk/amd_depth_transition.h source/src/dxvk/amd_depth_transition.h
+--- baseline/src/dxvk/amd_depth_transition.h	1969-12-31 16:00:00
++++ source/src/dxvk/amd_depth_transition.h	2026-12-31 01:22:59
+@@ -0,0 +1,50 @@
++#pragma once
++#include <atomic>
++#include <cmath>
++#include "dxvk_device.h"
++#include "dxvk_context_state.h"
++#include "amd_depth_transition_policy.h"
++#include "../util/util_env.h"
++
++namespace dxvk::amddepth {
++  // Native AMD/MoltenVK workaround independent of application identity.
++  inline bool requested() noexcept {
++    try { static const bool yes=env::getEnvVar("DXVK_AMD_MVK_DEPTH_TRANSITION_SPLIT")=="1"; return yes; }
++    catch (...) { return false; }
++  }
++  inline const DxvkImage* image(const DxvkAttachment& a){return a.view!=nullptr?a.view->image().ptr():nullptr;}
++  inline uint64_t view(const DxvkAttachment& a){return a.view!=nullptr?a.view->cookie():0;}
++  inline bool splitFramebuffer(const DxvkFramebufferInfo& f) noexcept {try{const auto& ca=f.getColorTarget(0);const auto& za=f.getDepthTarget();auto c=image(ca),z=image(za);if(!c||!z||ca.view==nullptr||za.view==nullptr)return false;const int32_t idx=f.findAttachment(za.view);auto full=[&](const DxvkAttachment& a){const auto& v=a.view->info();return f.isFullSize(a.view)&&v.type==VK_IMAGE_VIEW_TYPE_2D&&v.minLevel==0&&v.numLevels==1&&v.minLayer==0&&v.numLayers==1;};return f.numAttachments()==2&&f.getSampleCount()==VK_SAMPLE_COUNT_1_BIT&&f.size().layers==1&&full(ca)&&full(za)&&c->info().format==VK_FORMAT_R8G8B8A8_UNORM&&z->info().format==VK_FORMAT_D24_UNORM_S8_UINT&&ca.view->info().format==VK_FORMAT_R8G8B8A8_UNORM&&za.view->info().format==VK_FORMAT_D24_UNORM_S8_UINT&&ca.layout==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&za.layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL&&za.view->info().aspect==(VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT)&&idx>=0&&f.isWritable(idx,VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT);}catch(...){return false;}}
++  inline bool splitLoad(const DxvkRenderPassOps& o){return o.colorOps[0].loadOp==VK_ATTACHMENT_LOAD_OP_LOAD&&o.depthOps.loadOpD==VK_ATTACHMENT_LOAD_OP_LOAD&&o.depthOps.loadOpS==VK_ATTACHMENT_LOAD_OP_LOAD;}
++  inline bool splitLayouts(const DxvkRenderPassOps& o){return o.colorOps[0].loadLayout==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&o.colorOps[0].storeLayout==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&o.depthOps.loadLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL&&o.depthOps.storeLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;}
++  inline addepth::DrawRole role(const DxvkContextState& s) noexcept {
++    using R=addepth::DrawRole;const auto&p=s.gp.state;const auto&vp=s.vp.viewports[0];const auto&f=s.om.framebufferInfo;
++    if(!splitFramebuffer(f)||p.rs.viewportCount()!=1||p.rs.depthBiasEnable()||p.rs.depthClipEnable()||p.rs.polygonMode()!=VK_POLYGON_MODE_FILL||p.rs.conservativeMode()!=VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT||p.ms.sampleMask()!=65535||p.ms.enableAlphaToCoverage()||p.ds.enableStencilTest()||p.ds.enableDepthBoundsTest()||!p.ds.enableDepthWrite()||!p.omBlend[0].blendEnable()||p.omBlend[0].colorWriteMask()!=15||vp.minDepth!=0.f||vp.maxDepth!=1.f||std::fabs(vp.width)!=f.size().width||std::fabs(vp.height)!=f.size().height||s.gp.flags.any(DxvkGraphicsPipelineFlag::HasStorageDescriptors,DxvkGraphicsPipelineFlag::HasTransformFeedback)||s.gp.shaders.tcs!=nullptr||s.gp.shaders.tes!=nullptr)return R::Unsafe;
++    if(p.ds.enableDepthTest()&&p.ds.depthCompareOp()==VK_COMPARE_OP_GREATER_OR_EQUAL)return R::TestedWrite;
++    if(!p.ds.enableDepthTest()&&p.ds.depthCompareOp()==VK_COMPARE_OP_LESS)return R::DisabledOverlay;
++    return R::Unsafe;
++  }
++
++  inline bool enabled(const Rc<DxvkDevice>& d) noexcept {
++    if (!requested()) return false;
++    const auto& p=d->adapter()->devicePropertiesExt();
++    return addepth::eligible(p.core.properties.vendorID,p.core.properties.deviceID,
++      p.khrDeviceDriverProperties.driverID==VK_DRIVER_ID_MOLTENVK);
++  }
++
++  inline bool incomingDepthShader(const DxvkContextState& state) noexcept {
++    const auto& fs=state.gp.shaders.fs;
++    if (fs==nullptr) return false;
++    const auto flags=fs->flags();
++    return flags.test(DxvkShaderFlag::ExportsFragmentDepth)
++      && flags.test(DxvkShaderFlag::MayDiscardFragment)
++      && !flags.any(DxvkShaderFlag::EarlyFragmentTests,DxvkShaderFlag::ConservativeFragmentDepth);
++  }
++
++  inline void accepted() noexcept {
++    try { static std::atomic<bool> logged{false};
++      if (!logged.exchange(true))
++        Logger::info("AMD/MoltenVK: guarded native depth-state transition STORE/LOAD active");
++    } catch (...) {}
++  }
++}
+diff -urN baseline/src/dxvk/amd_depth_transition_policy.h source/src/dxvk/amd_depth_transition_policy.h
+--- baseline/src/dxvk/amd_depth_transition_policy.h	1969-12-31 16:00:00
++++ source/src/dxvk/amd_depth_transition_policy.h	2026-12-31 01:22:59
+@@ -0,0 +1,33 @@
++#pragma once
++#include <cstdint>
++namespace dxvk::addepth {
++enum class DrawRole { Unsafe, TestedWrite, DisabledOverlay };
++constexpr bool eligible(uint32_t vendor,uint32_t device,bool moltenvk) {
++  return vendor==0x1002 && device==0x73bf && moltenvk;
++}
++struct Sequence {
++  bool sawWrite=false;
++  DrawRole prior=DrawRole::Unsafe;
++  constexpr bool transition(DrawRole next) const {return sawWrite&&prior==DrawRole::DisabledOverlay&&next==DrawRole::TestedWrite;}
++  constexpr void commit(DrawRole role) {
++    if(role==DrawRole::Unsafe){*this={};return;}
++    sawWrite=sawWrite||role==DrawRole::TestedWrite;prior=role;
++  }
++};
++struct History {
++  uint64_t color=0,depth=0;
++  Sequence sequence{};
++  constexpr void reset(){*this={};}
++  constexpr bool same(uint64_t c,uint64_t d)const{return c&&d&&color==c&&depth==d;}
++  constexpr void bind(uint64_t c,uint64_t d){if(!same(c,d))reset();}
++  constexpr bool before(uint64_t c,uint64_t d, bool safe, DrawRole next,bool shader) {
++    if(!same(c,d)||!safe){reset();return false;}
++    return shader&&sequence.transition(next);
++  }
++  constexpr void commit(uint64_t c,uint64_t d,DrawRole role){
++    if(!c||!d||role==DrawRole::Unsafe){reset();return;}
++    if(!same(c,d)){reset();color=c;depth=d;}
++    sequence.commit(role);
++  }
++};
++}
+diff -urN baseline/src/dxvk/dxvk_context.cpp source/src/dxvk/dxvk_context.cpp
+--- baseline/src/dxvk/dxvk_context.cpp	2024-06-13 09:27:50
++++ source/src/dxvk/dxvk_context.cpp	2026-12-31 01:23:32
 @@ -4,6 +4,7 @@
  
  #include "dxvk_device.h"
  #include "dxvk_context.h"
-+#include "ad26_amd_via_split.h"
++#include "amd_depth_transition.h"
  
  namespace dxvk {
    
-@@ -35,6 +36,7 @@
+@@ -18,6 +19,7 @@
+     m_gfxBarriers (DxvkCmdBuffer::ExecBuffer),
+     m_queryManager(m_common->queryPool()),
+     m_staging     (device, StagingBufferSize) {
++    m_amdDepthEnabled = amddepth::enabled(m_device);
+     if (m_device->features().extRobustness2.nullDescriptor)
+       m_features.set(DxvkContextFeature::NullDescriptors);
+     if (m_device->features().extExtendedDynamicState.extendedDynamicState)
+@@ -35,6 +37,7 @@
    
    
    void DxvkContext::beginRecording(const Rc<DxvkCommandList>& cmdList) {
-+    if(ad26viasplit::semanticAllowed(m_device))ad26viasplit::semanticReset(this);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      m_cmd = cmdList;
      m_cmd->beginRecording();
  
-@@ -105,6 +107,7 @@
+@@ -105,6 +108,7 @@
    
    void DxvkContext::bindRenderTargets(
      const DxvkRenderTargets&    targets) {
-+    ad26viasplit::semanticBind(m_device,this,targets);
++    if (m_amdDepthEnabled) m_amdDepthHistory.bind(amddepth::view(targets.color[0]),amddepth::view(targets.depth));
      // Set up default render pass ops
      m_state.om.renderTargets = targets;
      
-@@ -269,6 +272,7 @@
+@@ -269,6 +273,7 @@
      const VkComponentMapping&   srcMapping,
      const VkImageBlit&          region,
            VkFilter              filter) {
-+    if(ad26viasplit::semanticAllowed(m_device))ad26viasplit::semanticReset(this);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      this->spillRenderPass(true);
      this->prepareImage(m_execBarriers, dstImage, vk::makeSubresourceRange(region.dstSubresource));
      this->prepareImage(m_execBarriers, srcImage, vk::makeSubresourceRange(region.srcSubresource));
-@@ -450,6 +454,7 @@
+@@ -450,6 +455,7 @@
      const Rc<DxvkImageView>&    imageView,
            VkImageAspectFlags    clearAspects,
            VkClearValue          clearValue) {
-+    ad26viasplit::semanticViewOp(m_device,this,imageView);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      // Make sure the color components are ordered correctly
      if (clearAspects & VK_IMAGE_ASPECT_COLOR_BIT) {
        clearValue.color = util::swizzleClearColor(clearValue.color,
-@@ -506,6 +511,7 @@
+@@ -506,6 +512,7 @@
            VkExtent3D            extent,
            VkImageAspectFlags    aspect,
            VkClearValue          value) {
-+    ad26viasplit::semanticViewOp(m_device,this,imageView);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      const VkImageUsageFlags viewUsage = imageView->info().usage;
  
      if (aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
-@@ -681,6 +687,7 @@
+@@ -681,6 +688,7 @@
            VkImageSubresourceLayers srcSubresource,
            VkOffset3D            srcOffset,
            VkExtent3D            extent) {
-+    if(ad26viasplit::semanticAllowed(m_device))ad26viasplit::semanticReset(this);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      this->spillRenderPass(true);
  
      if (this->copyImageClear(dstImage, dstSubresource, dstOffset, extent, srcImage, srcSubresource))
-@@ -1315,6 +1322,7 @@
+@@ -1315,6 +1323,7 @@
    void DxvkContext::discardImageView(
      const Rc<DxvkImageView>&      imageView,
            VkImageAspectFlags      discardAspects) {
-+    ad26viasplit::semanticViewOp(m_device,this,imageView);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      VkImageUsageFlags viewUsage = imageView->info().usage;
  
      // Ignore non-render target views since there's likely no good use case for
-@@ -1331,6 +1339,7 @@
+@@ -1331,6 +1340,7 @@
            uint32_t x,
            uint32_t y,
            uint32_t z) {
-+    if(ad26viasplit::semanticAllowed(m_device))ad26viasplit::semanticReset(this);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      if (this->commitComputeState()) {
        this->commitComputeInitBarriers();
  
-@@ -1357,6 +1366,7 @@
+@@ -1357,6 +1367,7 @@
      if (m_execBarriers.isBufferDirty(bufferSlice, DxvkAccess::Read))
        m_execBarriers.recordCommands(m_cmd);
      
-+    if(ad26viasplit::semanticAllowed(m_device))ad26viasplit::semanticReset(this);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      if (this->commitComputeState()) {
        this->commitComputeInitBarriers();
  
-@@ -1390,7 +1400,9 @@
-           uint32_t instanceCount,
-           uint32_t firstVertex,
-           uint32_t firstInstance) {
--    if (this->commitGraphicsState<false, false>()) {
-+    const bool committed = this->commitGraphicsState<false, false>();
-+    ad26viasplit::semanticDraw(m_device,this,m_state,"draw",committed);
-+    if (committed) {
-       m_cmd->cmdDraw(
-         vertexCount, instanceCount,
-         firstVertex, firstInstance);
-@@ -1404,7 +1416,9 @@
-           VkDeviceSize      offset,
-           uint32_t          count,
-           uint32_t          stride) {
--    if (this->commitGraphicsState<false, true>()) {
-+    const bool committed = this->commitGraphicsState<false, true>();
-+    ad26viasplit::semanticDraw(m_device,this,m_state,"indirect",committed);
-+    if (committed) {
-       auto descriptor = m_state.id.argBuffer.getDescriptor();
-       
-       m_cmd->cmdDrawIndirect(
-@@ -1422,7 +1436,9 @@
-           VkDeviceSize      countOffset,
-           uint32_t          maxCount,
-           uint32_t          stride) {
--    if (this->commitGraphicsState<false, true>()) {
-+    const bool committed = this->commitGraphicsState<false, true>();
-+    ad26viasplit::semanticDraw(m_device,this,m_state,"indirectCount",committed);
-+    if (committed) {
-       auto argDescriptor = m_state.id.argBuffer.getDescriptor();
-       auto cntDescriptor = m_state.id.cntBuffer.getDescriptor();
-       
-@@ -1444,7 +1460,15 @@
-           uint32_t firstIndex,
-           uint32_t vertexOffset,
-           uint32_t firstInstance) {
--    if (this->commitGraphicsState<true, false>()) {
-+    if(ad26viasplit::semanticBefore(m_device,this,m_state,
-+      m_flags.test(DxvkContextFlag::GpRenderPassBound)&&!m_flags.test(DxvkContextFlag::GpDirtyFramebuffer)&&m_deferredClears.empty()&&
-+      !m_flags.test(DxvkContextFlag::GpXfbActive)&&!m_state.gp.flags.any(DxvkGraphicsPipelineFlag::HasStorageDescriptors,DxvkGraphicsPipelineFlag::HasTransformFeedback)&&
-+      m_rtLayouts.color[0]==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&m_rtLayouts.depth==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)){
-+      this->spillRenderPass(true);
-+    }
-+    const bool committed = this->commitGraphicsState<true, false>();
-+    ad26viasplit::semanticDraw(m_device,this,m_state,"indexed",committed);
-+    if (committed) {
-       m_cmd->cmdDrawIndexed(
-         indexCount, instanceCount,
-         firstIndex, vertexOffset,
-@@ -1459,7 +1483,9 @@
-           VkDeviceSize      offset,
-           uint32_t          count,
-           uint32_t          stride) {
--    if (this->commitGraphicsState<true, true>()) {
-+    const bool committed = this->commitGraphicsState<true, true>();
-+    ad26viasplit::semanticDraw(m_device,this,m_state,"indexedIndirect",committed);
-+    if (committed) {
-       auto descriptor = m_state.id.argBuffer.getDescriptor();
-       
-       m_cmd->cmdDrawIndexedIndirect(
-@@ -1477,7 +1503,9 @@
-           VkDeviceSize      countOffset,
-           uint32_t          maxCount,
-           uint32_t          stride) {
--    if (this->commitGraphicsState<true, true>()) {
-+    const bool committed = this->commitGraphicsState<true, true>();
-+    ad26viasplit::semanticDraw(m_device,this,m_state,"indexedIndirectCount",committed);
-+    if (committed) {
-       auto argDescriptor = m_state.id.argBuffer.getDescriptor();
-       auto cntDescriptor = m_state.id.cntBuffer.getDescriptor();
-       
-@@ -1497,7 +1525,9 @@
-     const DxvkBufferSlice&  counterBuffer,
-           uint32_t          counterDivisor,
-           uint32_t          counterBias) {
--    if (this->commitGraphicsState<false, false>()) {
-+    const bool committed = this->commitGraphicsState<false, false>();
-+    ad26viasplit::semanticDraw(m_device,this,m_state,"xfb",committed);
-+    if (committed) {
-       auto physSlice = counterBuffer.getSliceHandle();
- 
-       m_cmd->cmdDrawIndirectVertexCount(1, 0,
-@@ -1804,6 +1834,7 @@
+@@ -1804,6 +1815,7 @@
      const Rc<DxvkImage>&            srcImage,
      const VkImageResolve&           region,
            VkFormat                  format) {
-+    if(ad26viasplit::semanticAllowed(m_device))ad26viasplit::semanticReset(this);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      this->spillRenderPass(true);
      this->prepareImage(m_execBarriers, dstImage, vk::makeSubresourceRange(region.dstSubresource));
      this->prepareImage(m_execBarriers, srcImage, vk::makeSubresourceRange(region.srcSubresource));
-@@ -3864,6 +3895,10 @@
-   
-   
-   void DxvkContext::spillRenderPass(bool suspend) {
-+    ad26viasplit::semanticSuspend(m_device,this,m_state,suspend,m_flags.test(DxvkContextFlag::GpRenderPassBound),
-+      !m_flags.test(DxvkContextFlag::GpDirtyFramebuffer)&&m_deferredClears.empty()&&
-+      !m_flags.test(DxvkContextFlag::GpXfbActive)&&!m_state.gp.flags.any(DxvkGraphicsPipelineFlag::HasStorageDescriptors,DxvkGraphicsPipelineFlag::HasTransformFeedback)&&
-+      m_rtLayouts.color[0]==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&m_rtLayouts.depth==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-     if (m_flags.test(DxvkContextFlag::GpRenderPassBound)) {
-       m_flags.clr(DxvkContextFlag::GpRenderPassBound);
- 
-@@ -3901,6 +3936,7 @@
+@@ -3901,6 +3913,7 @@
      const DxvkRenderPassOps&    ops,
            uint32_t              clearValueCount,
      const VkClearValue*         clearValues) {
-+    ad26viasplit::semanticPass(m_device,this,framebufferInfo,ops,clearValues,clearValueCount);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      const DxvkFramebufferSize fbSize = framebufferInfo.size();
  
      Rc<DxvkFramebuffer> framebuffer = this->lookupFramebuffer(framebufferInfo);
-@@ -3933,6 +3969,7 @@
+@@ -3933,6 +3946,7 @@
    
    
    void DxvkContext::renderPassUnbindFramebuffer() {
-+    ad26viasplit::semanticEndPass(m_device,this);
++    if (m_amdDepthEnabled) m_amdDepthHistory.reset();
      m_cmd->cmdEndRenderPass();
    }
    
---- /dev/null
-+++ b/src/dxvk/ad26_amd_via_split.h
-@@ -0,0 +1,84 @@
-+#pragma once
-+#include <atomic>
-+#include <cmath>
-+#include <cstring>
-+#include "dxvk_device.h"
-+#include "dxvk_context.h"
-+#include "ad_via_semantic_policy.h"
-+#include "../util/util_env.h"
-+namespace dxvk::ad26viasplit {
-+  inline const DxvkImage* image(const DxvkAttachment& a){return a.view!=nullptr?a.view->image().ptr():nullptr;}
-+  inline uint64_t view(const DxvkAttachment& a){return a.view!=nullptr?a.view->cookie():0;}
-+  inline std::string key(const Rc<DxvkShader>& s){return s!=nullptr?s->getShaderKey().toString():"-";}
-+  inline unsigned splitFamily(const std::string& vs,const std::string& fs){
-+    if(vs=="VS_5b77138b22ac30e4e8a6308635a0c95cb392152c"&&fs=="FS_01b5f41f853932615e980d4fc917270bf30a59d5")return 1;
-+    if(vs=="VS_590145cf56aa2a25744cf72aa344661b1446cfb7"&&fs=="FS_1ba5d36bc567abc2784d199a8fcbc5ac78b60bb7")return 2;
-+    if(vs=="VS_7e3c1677e070a99ef3350f0b0eef9688dfb5917c"&&fs=="FS_e3e8f4b53f6d900560e27fffa8e1c8db982674fb")return 3;
-+    if(vs=="VS_b2dfbd2c7be1716bf66a05f3474ef9075f78f245"&&fs=="FS_e4a7bd643331a1749ed2fa8599fdb7afb74dfc19")return 4;
-+    if(vs=="VS_50195c8a90b0e6ad034973af7cf6a8be98db356a"&&fs=="FS_aecc98831caf4782d9ac8995190372a411ea3355")return 5;return 0;
-+  }
-+  inline bool splitFramebuffer(const DxvkFramebufferInfo& f) noexcept {try{const auto& ca=f.getColorTarget(0);const auto& za=f.getDepthTarget();auto c=image(ca),z=image(za);if(!c||!z||ca.view==nullptr||za.view==nullptr)return false;const int32_t idx=f.findAttachment(za.view);auto full=[&](const DxvkAttachment& a){const auto& v=a.view->info();return f.isFullSize(a.view)&&v.type==VK_IMAGE_VIEW_TYPE_2D&&v.minLevel==0&&v.numLevels==1&&v.minLayer==0&&v.numLayers==1;};return f.numAttachments()==2&&f.getSampleCount()==VK_SAMPLE_COUNT_1_BIT&&f.size().layers==1&&full(ca)&&full(za)&&c->info().format==VK_FORMAT_R8G8B8A8_UNORM&&z->info().format==VK_FORMAT_D24_UNORM_S8_UINT&&ca.view->info().format==VK_FORMAT_R8G8B8A8_UNORM&&za.view->info().format==VK_FORMAT_D24_UNORM_S8_UINT&&ca.layout==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&za.layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL&&za.view->info().aspect==(VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT)&&idx>=0&&f.isWritable(idx,VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT);}catch(...){return false;}}
-+  inline bool splitLoad(const DxvkRenderPassOps& o){return o.colorOps[0].loadOp==VK_ATTACHMENT_LOAD_OP_LOAD&&o.depthOps.loadOpD==VK_ATTACHMENT_LOAD_OP_LOAD&&o.depthOps.loadOpS==VK_ATTACHMENT_LOAD_OP_LOAD;}
-+  inline bool splitLayouts(const DxvkRenderPassOps& o){return o.colorOps[0].loadLayout==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&o.colorOps[0].storeLayout==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&o.depthOps.loadLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL&&o.depthOps.storeLayout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;}
-+
-+  // Independent opt-in compatibility workaround. No ROI, draw/instance index,
-+  // geometry, resource memory, project identity, or trace ring dependency.
-+  struct SemanticState { const DxvkContext* ctx=nullptr; uint64_t color=0,depth=0; adviasem::Phase phase=adviasem::Phase::Idle; bool pending=false,earlyResumed=false; };
-+  inline SemanticState& semanticState(){static thread_local SemanticState s;return s;}
-+  inline bool semanticAllowed(const Rc<DxvkDevice>& d) noexcept {try{
-+    static const bool enabled=_stricmp(env::getExeName().c_str(),"X2.exe")==0&&env::getEnvVar("DXVK_AD26_VIA_SEMANTIC_SPLIT")=="1";
-+    if(!enabled)return false;const auto&p=d->adapter()->devicePropertiesExt();
-+    return adviasem::adapterEligible(true,true,p.core.properties.vendorID,p.core.properties.deviceID,unsigned(p.khrDeviceDriverProperties.driverID),p.core.properties.driverVersion);
-+  }catch(...){return false;}}
-+  inline void semanticReset(const DxvkContext* ctx) noexcept {auto&s=semanticState();if(s.ctx==ctx&&s.phase!=adviasem::Phase::Idle)s={};}
-+  inline bool semanticTarget(const SemanticState& t,const DxvkContext* ctx,const DxvkFramebufferInfo& f){return t.ctx==ctx&&t.color&&t.depth&&t.color==view(f.getColorTarget(0))&&t.depth==view(f.getDepthTarget())&&splitFramebuffer(f);}
-+  // Carry exactly one already-observed natural suspension between the
-+  // two initial backgrounds and the subsequent geometry. No later pass
-+  // interruption is allowed. Eligibility does not change native scheduling.
-+  inline void semanticSuspend(const Rc<DxvkDevice>& d,const DxvkContext* ctx,const DxvkContextState& cs,bool suspend,bool bound,bool safe) noexcept {if(!semanticAllowed(d))return;try{
-+    auto&s=semanticState();if(s.ctx!=ctx||s.phase==adviasem::Phase::Idle)return;
-+    // An ordinary repeated suspend call while already suspended adds no GPU
-+    // work. Any real second interruption or transition to false refuses.
-+    if(!bound&&s.pending&&suspend)return;
-+    if(adviasem::carryEarly(s.phase,s.earlyResumed||s.pending,suspend&&bound,semanticTarget(s,ctx,cs.om.framebufferInfo),safe&&splitLoad(cs.om.renderPassOps)&&splitLayouts(cs.om.renderPassOps))){
-+      s.pending=true;return;
+@@ -4808,10 +4822,34 @@
+   template<bool Indexed, bool Indirect>
+   bool DxvkContext::commitGraphicsState() {
+     if (m_flags.test(DxvkContextFlag::GpDirtyPipeline)) {
+-      if (unlikely(!this->updateGraphicsPipeline()))
++      if (unlikely(!this->updateGraphicsPipeline())) {
++        if (m_amdDepthEnabled) m_amdDepthHistory.reset();
+         return false;
++      }
+     }
+     
++    // Resolve actual incoming pipeline before checking the native pass. The
++    // workaround changes only encoding boundary, never resource/shader data.
++    if (m_amdDepthEnabled) {
++      const auto& f=m_state.om.framebufferInfo;
++      const bool safe=m_flags.test(DxvkContextFlag::GpRenderPassBound)
++        && !m_flags.test(DxvkContextFlag::GpDirtyFramebuffer)
++        && m_deferredClears.empty() && !m_flags.test(DxvkContextFlag::GpXfbActive)
++        && m_rtLayouts.color[0]==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
++        && m_rtLayouts.depth==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
++        && amddepth::splitLoad(m_state.om.renderPassOps)
++        && amddepth::splitLayouts(m_state.om.renderPassOps);
++      if (m_amdDepthHistory.before(amddepth::view(f.getColorTarget(0)),amddepth::view(f.getDepthTarget()),
++          safe,amddepth::role(m_state),amddepth::incomingDepthShader(m_state))) {
++        this->spillRenderPass(true);
++        amddepth::accepted();
++        if (unlikely(!this->updateGraphicsPipeline())) {
++          m_amdDepthHistory.reset();
++          return false;
++        }
++      }
 +    }
-+    semanticReset(ctx);
-+  }catch(...){semanticState()={};}}
-+  inline void semanticPass(const Rc<DxvkDevice>& d,const DxvkContext* ctx,const DxvkFramebufferInfo& f,const DxvkRenderPassOps& o,const VkClearValue* values,uint32_t n) noexcept {
-+    if(!semanticAllowed(d))return;try{
-+    auto&s=semanticState();const bool fb=splitFramebuffer(f),color=o.colorOps[0].loadOp==VK_ATTACHMENT_LOAD_OP_LOAD,depth=o.depthOps.loadOpD==VK_ATTACHMENT_LOAD_OP_CLEAR,stencil=o.depthOps.loadOpS==VK_ATTACHMENT_LOAD_OP_CLEAR,slots=values&&n==f.numAttachments();bool zero=false;
-+    if(slots)for(uint32_t i=0;i<n;++i)if(f.getColorAttachmentIndex(i)<0&&values[i].depthStencil.depth==0.f&&values[i].depthStencil.stencil==0)zero=true;
-+    if(adviasem::resumeEarly(s.phase,s.pending,semanticTarget(s,ctx,f),splitLoad(o),splitLayouts(o))){
-+      s.pending=false;s.earlyResumed=true;return;}
-+    s={};if(fb&&color&&depth&&stencil&&slots&&zero)s={ctx,view(f.getColorTarget(0)),view(f.getDepthTarget()),adviasem::Phase::Start};
-+  }catch(...){semanticState()={};}}
-+  inline adviasem::Family semanticFamily(const DxvkContextState& s,const char* kind,bool committed) {
-+    using F=adviasem::Family;const auto&p=s.gp.state;const auto& sh=s.gp.shaders;const auto&f=s.om.framebufferInfo;const auto&vp=s.vp.viewports[0];
-+    if(std::strcmp(kind,"indexed")||(p.ia.primitiveTopology()!=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&p.ia.primitiveTopology()!=VK_PRIMITIVE_TOPOLOGY_LINE_STRIP)||p.rs.viewportCount()!=1||p.rs.depthBiasEnable()||p.rs.polygonMode()!=VK_POLYGON_MODE_FILL||p.rs.conservativeMode()!=VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT||p.ms.sampleMask()!=65535||p.ms.enableAlphaToCoverage()||!p.ds.enableDepthWrite()||p.ds.enableStencilTest()||vp.minDepth!=0.f||vp.maxDepth!=1.f||std::fabs(vp.width)!=f.size().width||std::fabs(vp.height)!=f.size().height||sh.tcs!=nullptr||sh.tes!=nullptr)return F::Unknown;
-+    const auto vs=key(sh.vs),fs=key(sh.fs),gs=key(sh.gs);auto mask=p.omBlend[0].colorWriteMask();bool blend=p.omBlend[0].blendEnable(),dt=p.ds.enableDepthTest(),clip=p.rs.depthClipEnable();auto cmp=p.ds.depthCompareOp();
-+    if(p.ia.primitiveTopology()!=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST&&(!committed||!adviasem::topologyAllowed(F(splitFamily(vs,fs)),unsigned(p.ia.primitiveTopology()))))return F::Unknown;
-+    if(!committed){if(vs=="VS_f12ecd97e861d45d9828f28bfc86026bb5270680"&&gs=="GS_124b811ca86c93726689c6b8ee22c64315238762"&&fs=="FS_8b7ef9cddeb7228ff20b867dc844d86d849f6e04"&&dt&&cmp==VK_COMPARE_OP_GREATER&&blend&&!clip&&(mask==0||mask==15))return F::FailedGs;return F::Unknown;}
-+    if(gs!="-"||mask!=15)return F::Unknown;
-+    if(vs=="VS_304660c5086d95a6f10ce220c00e6705b0eeb375"&&fs=="FS_bb90bb61360eee65c36488bd13aa41433d55e7ee"&&!dt&&cmp==VK_COMPARE_OP_LESS&&blend&&clip)return F::BackgroundA;
-+    if(vs=="VS_3d70bf2ec72d03174d280b1a391cfaa9532b7035"&&fs=="FS_0b328d081ca67dd12fc05f8c2ba207a636a2a871"&&!dt&&cmp==VK_COMPARE_OP_LESS&&!blend&&!clip)return F::BackgroundB;
-+    if(!blend||clip)return F::Unknown;unsigned k=splitFamily(vs,fs);
-+    if(dt&&cmp==VK_COMPARE_OP_GREATER_OR_EQUAL&&k>=1&&k<=3)return F(k);
-+    if(!dt&&cmp==VK_COMPARE_OP_LESS&&(k==4||k==5))return F(k);
-+    return F::Unknown;
-+  }
-+  inline void semanticDraw(const Rc<DxvkDevice>& d,const DxvkContext* ctx,const DxvkContextState& cs,const char* kind,bool committed) noexcept {if(!semanticAllowed(d))return;try{
-+    auto&s=semanticState();if(s.phase==adviasem::Phase::Idle)return;
-+    if(s.pending||!semanticTarget(s,ctx,cs.om.framebufferInfo)||cs.gp.flags.any(DxvkGraphicsPipelineFlag::HasStorageDescriptors,DxvkGraphicsPipelineFlag::HasTransformFeedback)){semanticReset(s.ctx);return;}
-+    auto phase=adviasem::advance(s.phase,semanticFamily(cs,kind,committed));
-+    if(phase==adviasem::Phase::Idle){semanticReset(ctx);return;}s.phase=phase;
-+  }catch(...){semanticState()={};}}
-+  inline bool semanticBefore(const Rc<DxvkDevice>& d,const DxvkContext* ctx,const DxvkContextState& cs,bool safe) noexcept {if(!semanticAllowed(d))return false;try{
-+    auto&s=semanticState();if(s.phase!=adviasem::Phase::TargetOverlay||!adviasem::ready(s.phase,semanticFamily(cs,"indexed",true)))return false;
-+    if(!safe||!semanticTarget(s,ctx,cs.om.framebufferInfo)||!splitLoad(cs.om.renderPassOps)||!splitLayouts(cs.om.renderPassOps)){semanticReset(s.ctx);return false;}
-+    s={};static std::atomic<bool> announced{false};if(!announced.exchange(true))Logger::info("AD26 AMD via split: guarded native STORE/LOAD transition active");return true;
-+  }catch(...){semanticState()={};return false;}}
-+  inline void semanticBind(const Rc<DxvkDevice>& d,const DxvkContext* ctx,const DxvkRenderTargets& a) noexcept {if(semanticAllowed(d)){auto&t=semanticState();if(t.ctx==ctx&&(t.pending||t.color!=view(a.color[0])||t.depth!=view(a.depth)))semanticReset(ctx);}}
-+  inline void semanticEndPass(const Rc<DxvkDevice>& d,const DxvkContext* ctx) noexcept {if(semanticAllowed(d)){auto&t=semanticState();if(!t.pending)semanticReset(ctx);}}
-+  inline void semanticViewOp(const Rc<DxvkDevice>& d,const DxvkContext* ctx,const Rc<DxvkImageView>& v) noexcept {if(semanticAllowed(d)){auto&t=semanticState();if(t.ctx==ctx&&(t.color==v->cookie()||t.depth==v->cookie()))semanticReset(ctx);}}
-+}
---- /dev/null
-+++ b/src/dxvk/ad_via_semantic_policy.h
-@@ -0,0 +1,29 @@
-+#pragma once
-+namespace adviasem {
-+enum class Family { Unknown, Depth1, Depth2, Depth3, Overlay4, Overlay5, BackgroundA, BackgroundB, FailedGs };
-+enum class Phase { Idle, Start, BackgroundA, BackgroundB, MainDepth, EarlyOverlay, EarlyDepth, SecondOverlay, LateDepth, DistinctOverlay, AfterDistinctDepth, TargetOverlay };
-+constexpr bool adapterEligible(bool exe,bool requested,unsigned vendor,unsigned device,unsigned driver,unsigned version){return exe&&requested&&vendor==0x1002&&device==0x73bf&&driver==14&&version==10400;}
-+constexpr bool carryEarly(Phase p,bool already,bool nativeSuspend,bool sameTarget,bool safe){return p==Phase::BackgroundB&&!already&&nativeSuspend&&sameTarget&&safe;}
-+constexpr bool resumeEarly(Phase p,bool pending,bool sameTarget,bool fullLoad,bool sameLayouts){return p==Phase::BackgroundB&&pending&&sameTarget&&fullLoad&&sameLayouts;}
-+// VkPrimitiveTopology numeric values: LINE_STRIP=2, TRIANGLE_LIST=3.
-+constexpr bool topologyAllowed(Family f,unsigned topology){return topology==3||(topology==2&&f==Family::Depth1);}
-+constexpr bool depth(Family f){return f==Family::Depth1||f==Family::Depth2||f==Family::Depth3;}
-+constexpr bool ready(Phase p,Family f){return p==Phase::TargetOverlay&&f==Family::Depth2;}
-+constexpr Phase advance(Phase p,Family f){
-+  using F=Family;using P=Phase;
-+  switch(p){
-+    case P::Start:return f==F::BackgroundA?P::BackgroundA:P::Idle;
-+    case P::BackgroundA:return f==F::BackgroundB?P::BackgroundB:P::Idle;
-+    case P::BackgroundB:return f==F::FailedGs?p:depth(f)?P::MainDepth:P::Idle;
-+    case P::MainDepth:return depth(f)?p:f==F::Overlay4?P::EarlyOverlay:P::Idle;
-+    case P::EarlyOverlay:return f==F::Overlay4?p:depth(f)?P::EarlyDepth:P::Idle;
-+    case P::EarlyDepth:return depth(f)?p:f==F::Overlay4?P::SecondOverlay:P::Idle;
-+    case P::SecondOverlay:return f==F::Overlay4?p:f==F::Depth3?P::LateDepth:P::Idle;
-+    case P::LateDepth:return depth(f)?p:f==F::Overlay5?P::DistinctOverlay:P::Idle;
-+    case P::DistinctOverlay:return f==F::Overlay5?p:f==F::Depth2?P::AfterDistinctDepth:P::Idle;
-+    case P::AfterDistinctDepth:return f==F::Depth2?p:f==F::Overlay4?P::TargetOverlay:P::Idle;
-+    case P::TargetOverlay:return f==F::Overlay4?p:P::Idle;
-+    default:return P::Idle;
-+  }
-+}
-+}
++
+     if (m_state.gp.flags.any(DxvkGraphicsPipelineFlag::HasStorageDescriptors,
+                              DxvkGraphicsPipelineFlag::HasTransformFeedback)) {
+       this->commitGraphicsBarriers<Indexed, Indirect, false>();
+@@ -4825,8 +4863,10 @@
+       this->startRenderPass();
+     
+     if (m_flags.test(DxvkContextFlag::GpDirtyIndexBuffer) && Indexed) {
+-      if (unlikely(!this->updateIndexBufferBinding()))
++      if (unlikely(!this->updateIndexBufferBinding())) {
++        if (m_amdDepthEnabled) m_amdDepthHistory.reset();
+         return false;
++      }
+     }
+     
+     if (m_flags.test(DxvkContextFlag::GpDirtyVertexBuffers))
+@@ -4838,8 +4878,10 @@
+       this->updateGraphicsShaderResources();
+     
+     if (m_flags.test(DxvkContextFlag::GpDirtyPipelineState)) {
+-      if (unlikely(!this->updateGraphicsPipelineState()))
++      if (unlikely(!this->updateGraphicsPipelineState())) {
++        if (m_amdDepthEnabled) m_amdDepthHistory.reset();
+         return false;
++      }
+     }
+     
+     if (m_state.gp.flags.test(DxvkGraphicsPipelineFlag::HasTransformFeedback))
+@@ -4859,6 +4901,10 @@
+     if (m_flags.test(DxvkContextFlag::DirtyDrawBuffer) && Indirect)
+       this->trackDrawBuffer();
+ 
++    if (m_amdDepthEnabled) {
++      const auto& f=m_state.om.framebufferInfo;
++      m_amdDepthHistory.commit(amddepth::view(f.getColorTarget(0)),amddepth::view(f.getDepthTarget()),amddepth::role(m_state));
++    }
+     return true;
+   }
+   
+diff -urN baseline/src/dxvk/dxvk_context.h source/src/dxvk/dxvk_context.h
+--- baseline/src/dxvk/dxvk_context.h	2024-06-13 09:27:50
++++ source/src/dxvk/dxvk_context.h	2026-12-31 01:22:59
+@@ -8,6 +8,7 @@
+ #include "dxvk_objects.h"
+ #include "dxvk_resource.h"
+ #include "dxvk_util.h"
++#include "amd_depth_transition_policy.h"
+ 
+ namespace dxvk {
+   
+@@ -1060,6 +1061,8 @@
+ 
+     DxvkContextFlags        m_flags;
+     DxvkContextState        m_state;
++    bool                    m_amdDepthEnabled = false;
++    addepth::History        m_amdDepthHistory;
+     DxvkContextFeatures     m_features;
+ 
+     DxvkBarrierSet          m_sdmaAcquires;
+diff -urN baseline/src/dxvk/dxvk_shader.cpp source/src/dxvk/dxvk_shader.cpp
+--- baseline/src/dxvk/dxvk_shader.cpp	2024-06-13 09:27:50
++++ source/src/dxvk/dxvk_shader.cpp	2026-12-31 01:22:59
+@@ -102,7 +102,24 @@
+           m_o1IdxOffset = ins.offset() + 3;
+       }
+ 
++      if (info.stage == VK_SHADER_STAGE_FRAGMENT_BIT &&
++          (ins.opCode() == spv::OpKill || ins.opCode() == spv::OpDemoteToHelperInvocationEXT))
++        m_flags.set(DxvkShaderFlag::MayDiscardFragment);
++
+       if (ins.opCode() == spv::OpExecutionMode) {
++        if (info.stage == VK_SHADER_STAGE_FRAGMENT_BIT) {
++          switch (ins.arg(2)) {
++            case spv::ExecutionModeDepthReplacing:
++              m_flags.set(DxvkShaderFlag::ExportsFragmentDepth); break;
++            case spv::ExecutionModeEarlyFragmentTests:
++              m_flags.set(DxvkShaderFlag::EarlyFragmentTests); break;
++            case spv::ExecutionModeDepthGreater:
++            case spv::ExecutionModeDepthLess:
++            case spv::ExecutionModeDepthUnchanged:
++              m_flags.set(DxvkShaderFlag::ConservativeFragmentDepth); break;
++            default: break;
++          }
++        }
+         if (ins.arg(2) == spv::ExecutionModeStencilRefReplacingEXT)
+           m_flags.set(DxvkShaderFlag::ExportsStencilRef);
+ 
+diff -urN baseline/src/dxvk/dxvk_shader.h source/src/dxvk/dxvk_shader.h
+--- baseline/src/dxvk/dxvk_shader.h	2024-06-13 09:27:50
++++ source/src/dxvk/dxvk_shader.h	2026-12-31 01:22:59
+@@ -45,6 +45,10 @@
+     HasTransformFeedback,
+     ExportsStencilRef,
+     ExportsViewportIndexLayerFromVertexStage,
++    ExportsFragmentDepth,
++    MayDiscardFragment,
++    EarlyFragmentTests,
++    ConservativeFragmentDepth,
+   };
+ 
+   using DxvkShaderFlags = Flags<DxvkShaderFlag>;

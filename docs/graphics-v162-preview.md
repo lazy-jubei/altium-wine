@@ -1,4 +1,7 @@
-# v1.6.2-rc1 — optional Intel Mac graphics improvements
+# v1.6.2-rc1 — optional Intel Mac graphics improvements (release history)
+
+For the subsequent generic AMD depth-transition source review, see
+[the separate review notes](amd-mvk-depth-transition-preview.md).
 
 - **Schematic panning:** dirty-tile updates on native right-drag reduce unnecessary full-image copies. The original full backing is restored on exit.
 - **Schematic switching:** visual continuity keeps an eligible old view noninteractive until the incoming view is live, with a bounded 140 ms native fallback. Panning and continuity exclude each other on the same root view.

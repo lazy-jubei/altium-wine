@@ -24,6 +24,9 @@
 
 set -u
 
+# The public opt-in is mapped only by the verified AD26 launch route.
+unset DXVK_AD26_VIA_SEMANTIC_SPLIT DXVK_AMD_MVK_DEPTH_TRANSITION_SPLIT
+
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "$(uname -s)" = Linux ]; then
     KIT_DIR="$(cd -P "$KIT_DIR" && pwd)" || exit 1
@@ -31,6 +34,7 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 . "$KIT_DIR/tools/altium-prefix.sh"
 . "$KIT_DIR/tools/ad26-schematic-profile.sh"
+. "$KIT_DIR/tools/ad26-depth-transition-profile.sh"
 ALTIUM_DIR="$(cd "$KIT_DIR/.." && pwd)"
 LOG_DIR="$KIT_DIR/logs"
 TS="$(date +%Y%m%d-%H%M%S)"
@@ -53,6 +57,7 @@ DWM_COMPOSITION_OFF=0
 [ -f "$KIT_DIR/config.sh" ] && . "$KIT_DIR/config.sh"
 # Machine-specific settings (written by install.sh, kept across kit updates).
 [ -f "$KIT_DIR/config.local.sh" ] && . "$KIT_DIR/config.local.sh"
+ad26_depth_transition_clear
 WORK_ROOT="${ALTIUM_WINE_ROOT:-$WORK_ROOT}"
 
 # The prefix lives in its own case-insensitive disk image (like a Windows drive), so Altium
@@ -517,8 +522,7 @@ apply_wpf_rendering() {  # apply_wpf_rendering EXE
 }
 
 install_dxvk() {  # copy d3d11/d3d10core next to X2.EXE (extra.reg limits the native override to X2.EXE)
-    local ad="$1" f source bundled="$KIT_DIR/renderers/ad26-dxvk-intel"
-    [ -f "$ad/X2.EXE" ] || return 0
+    local ad="$1" source python bundled="$KIT_DIR/renderers/ad26-dxvk-intel"
     source="${AD26_DXVK_DIR:-}"
     if [ -z "$source" ]; then
         if is_intel_mac && [ -d "$bundled" ]; then
@@ -528,19 +532,12 @@ install_dxvk() {  # copy d3d11/d3d10core next to X2.EXE (extra.reg limits the na
             source="$DXVK_DIR"
         fi
     fi
-    for f in d3d11.dll d3d10core.dll; do
-        [ -f "$source/$f" ] || die "Missing renderer DLL: $source/$f"
-        cmp -s "$source/$f" "$ad/$f" && continue
-        if [ -f "$ad/$f" ] && lsof -t "$ad/$f" >/dev/null 2>&1; then
-            die "Close Altium before changing its renderer ($f is in use)."
-        fi
-    done
-    for f in d3d11.dll d3d10core.dll; do
-        cmp -s "$source/$f" "$ad/$f" && continue
-        cp "$source/$f" "$ad/$f.new" && mv -f "$ad/$f.new" "$ad/$f" \
-            || die "Couldn't install $f into $ad"
-        say "Installed DXVK $f for Altium"
-    done
+    # Both DLLs share the rebuilt DXVK context ABI. Stage and verify the pair
+    # before replacing either; persistent journal refuses interrupted updates.
+    ad26_dxvk_pair_unchanged "$source" "$ad" && return 0
+    python="$(ad26_dxvk_pair_python)" || die "A renderer update requires an installed Python 3 (Command Line Tools, Homebrew or MacPorts). The existing DLL pair was not changed."
+    "$python" -IB "$KIT_DIR/tools/install-ad26-dxvk-pair.py" "$source" "$ad" \
+        || die "Could not safely install the DXVK renderer pair; see the error above."
 }
 
 cmd_setup() {
@@ -1016,6 +1013,7 @@ cmd_run() {
 
 run_editor() {
     ad26_schematic_profile_clear
+    ad26_depth_transition_clear
     if altium_running; then
         if ! offer_force_quit "Altium Designer or its installer is already running."; then
             say "Altium Designer or its installer is already running in this prefix."
@@ -1029,12 +1027,16 @@ run_editor() {
     wine_exe="${exe##*/}"
     case "$wine_exe" in
         X2.EXE|x2.exe)
+            # A previous interrupted pair update is unsafe for any AD26 renderer.
+            if [ -e "$(dirname "$exe")/.altium-dxvk-pair-transaction" ] ||
+               [ -L "$(dirname "$exe")/.altium-dxvk-pair-transaction" ]; then
+                die "Interrupted DXVK pair update. Inspect the renderer transaction in the AD26 application directory before launching."
+            fi
             case "${AD26_RENDERER:-dxvk}" in
                 dxvk)
                     install_dxvk "$(dirname "$exe")"
                     if is_intel_mac; then
                         export DXVK_ALTIUM_SNORM_ROUND="${DXVK_ALTIUM_SNORM_ROUND:-1}"
-                        export DXVK_AD26_VIA_SEMANTIC_SPLIT="${AD26_AMD_VIA_SPLIT:-0}"
                     fi
                     ;;
                 dxmt)
@@ -1130,6 +1132,7 @@ run_editor() {
     rm -f "$WORK_ROOT/.altium-stopped"
     case "$exe" in *X2.EXE|*x2.exe) start_model_helper ;; esac
     ad26_schematic_profile_configure "$exe"
+    ad26_depth_transition_configure "$exe"
     local started=$SECONDS rc=0
     if [ "${#windows_args[@]}" -eq 0 ]; then
         launch_logged altium "$(dirname "$exe")" "$wine_exe" || rc=$?

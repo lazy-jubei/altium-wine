@@ -21,6 +21,18 @@ if [ ! -d "$BUILD_ROOT/dxvk" ]; then
     mkdir "$BUILD_ROOT/dxvk"
     tar -xzf "$archive" --strip-components 1 -C "$BUILD_ROOT/dxvk"
 fi
+# The amd-via-split patch keeps its filename/stamp identity deliberately.
+# A cache with the older shader-specific implementation must be rebuilt from
+# fresh upstream source; never layer the generic replacement over old code.
+for feature in gdi amd-snorm-layer-index amd-via-split; do
+    patch_file="$KIT_DIR/patches/dxvk-ad26-$feature.patch"
+    patch_sha="$(shasum -a 256 "$patch_file" | awk '{print $1}')"
+    stamp="$BUILD_ROOT/dxvk/.altium-$feature-patched"
+    if [ -e "$stamp" ] && [ "$(cat "$stamp")" != "$patch_sha" ]; then
+        echo "Source patch $feature changed. Use a fresh AD26_DXVK_BUILD_ROOT." >&2
+        exit 1
+    fi
+done
 for feature in gdi amd-snorm-layer-index amd-via-split; do
     patch_file="$KIT_DIR/patches/dxvk-ad26-$feature.patch"
     patch_sha="$(shasum -a 256 "$patch_file" | awk '{print $1}')"
