@@ -19,6 +19,18 @@ if ad_native_open_arm_review_admitted 0 1 arm64 1 0 Mac16,12 15.8.4 "$ad_native_
 (unset AD26_NATIVE_OPEN AD26_NATIVE_OPEN_ARM_REVIEW; . "$H/../../config.sh"; [ "$AD26_NATIVE_OPEN" = 1 ] && [ "$AD26_NATIVE_OPEN_ARM_REVIEW" = 0 ])
 (AD26_NATIVE_OPEN=0 AD26_NATIVE_OPEN_ARM_REVIEW=1; . "$H/../../config.sh"; [ "$AD26_NATIVE_OPEN" = 0 ] && [ "$AD26_NATIVE_OPEN_ARM_REVIEW" = 1 ])
 ad_native_open_profile_admitted 1 x86_64 GenuineIntel 0 0 15 "$ad_native_open_editor_sha"
+# Synthetic prefix header only; no real registry contents. Refuse a changed,
+# missing, late, or symlinked header.
+t="$(mktemp -d /tmp/ad-arm-header-test.XXXXXXXX)"
+trap 'rm -rf "$t"' EXIT
+printf 'WINE REGISTRY Version 2\n;; All keys relative to \\Machine\n#arch=win64\n' > "$t/header"
+ad_native_open_win64_header "$t/header"
+printf '#arch=win32\n' > "$t/win32"
+{ for i in $(seq 1 40); do printf 'synthetic\n'; done; printf '#arch=win64\n'; } > "$t/late"
+ln -s "$t/header" "$t/link"
+for f in win32 late link missing; do
+    if ad_native_open_win64_header "$t/$f"; then echo 'unsafe prefix header accepted' >&2; exit 1; fi
+done
 echo 'PASS ARM default off, exact positive, all eight field negatives, explicit opt-out, no translated-shell/lazy ARM, Intel unchanged'
 # Optional actual host metadata-only validation. No editor, helper or Wine execution.
 if [ "$#" = 1 ]; then

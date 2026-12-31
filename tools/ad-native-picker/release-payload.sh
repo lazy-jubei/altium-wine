@@ -60,13 +60,18 @@ ad_native_open_arm_stock_loader_sha=88c015f4db73798bfadd1b890d6f0f4d2931ef0cb2c8
 ad_native_open_arm_ntdll_sha=54a26fd0a6db794b1980917c7a89f17f44f8be787706f58c6fecc22035fc5251
 ad_native_open_arm_signed_loader_sha=1f372b14c07b78e26b36a25e1d74f585860d6de59ead79e49290dd51d1ed000c
 ad_native_open_arm_signed_server_sha=36c8fcbf2c65b7aff803310568c02d46d849467f951eddc1da68b77657b53644
+# Read only the small canonical registry header, never arbitrary registry data.
+ad_native_open_win64_header() {
+    [ -f "$1" ] && [ ! -L "$1" ] &&
+        [ "$(LC_ALL=C head -c 4096 "$1" | sed -n '1,32 { /^#arch=/{p;q;}; }; 32q')" = '#arch=win64' ]
+}
 ad_native_open_verify_arm_runtime() {
     local editor_loader="$1" editor_argv0="$2" bin="$3" prefix="$4" helper="$5" signed_server runtime
     [ -n "$editor_loader" ] && [ -n "$editor_argv0" ] && [ -d "$bin" ] && [ -d "$prefix" ] || return 1
     runtime="${bin%/bin}/lib/wine/x86_64-unix"
     signed_server="${editor_loader%/*}/wineserver"
     [ "$editor_argv0" = "$runtime/wine" ] && [ "${editor_loader##*/}" = wine ] &&
-        [ "$(sed -n '/^#arch=/{p;q;}' "$prefix/system.reg")" = '#arch=win64' ] &&
+        ad_native_open_win64_header "$prefix/system.reg" &&
         ad_native_open_hash_matches "$editor_argv0" "$ad_native_open_arm_stock_loader_sha" &&
         ad_native_open_hash_matches "$runtime/ntdll.so" "$ad_native_open_arm_ntdll_sha" &&
         ad_native_open_hash_matches "$editor_loader" "$ad_native_open_arm_signed_loader_sha" &&
