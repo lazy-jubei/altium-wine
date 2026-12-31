@@ -1,0 +1,205 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -153,6 +153,7 @@
+     BOOL native_interactive, native_fallback, native_accepted, native_type_sent, native_folder_sent, native_close;
+     BOOL native_stock_required;
+     BOOL native_in_type_callback, native_type_window_query;
++    BOOL native_interactive_save;
+     HRESULT native_close_hr;
+ } FileDialogImpl;
+ 
+@@ -2724,6 +2725,110 @@
+     if (array) IShellItemArray_AddRef(array);
+     fill_filename_from_selection(This);
+     events_OnSelectionChange(This);
++}
++
++/* Exact AD Save Copy As new-file-only profile. Never create a file, never
++ * accept an existing path, never synthesize an overwrite notification. */
++static BOOL native_save_filename(FileDialogImpl *This, const char *utf8)
++{
++    WCHAR name[MAX_PATH];
++    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, name, ARRAY_SIZE(name));
++    if (!n || wcspbrk(name, L"<>:\"/\\|?*")) return FALSE;
++    for (int i = 0; i < n - 1; ++i) if (name[i] < 32) return FALSE;
++    set_file_name(This, name);
++    return This->set_filename != NULL;
++}
++
++static IShellItemArray *native_new_save_result(FileDialogImpl *This, const char *path)
++{
++    IShellItemArray *array = NULL;
++    IShellItem *folder = NULL;
++    PIDLIST_ABSOLUTE pidl = NULL;
++    WCHAR parent[MAX_PATH], extbuf[MAX_PATH], *dos, *basename, *expected = NULL;
++    DWORD attr, parent_attr;
++    if (*path != '/' || !(dos = wine_get_dos_file_name(path))) return NULL;
++    if (wcslen(dos) >= ARRAY_SIZE(parent)) goto done;
++    attr = GetFileAttributesW(dos);
++    if (attr != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) goto done;
++    basename = PathFindFileNameW(dos);
++    if (!*basename || RtlIsDosDeviceName_U(dos) || basename[wcslen(basename)-1] == '.' ||
++        basename[wcslen(basename)-1] == ' ' || wcspbrk(basename, L"<>:\"/\\|?*")) goto done;
++    for (const WCHAR *c = basename; *c; ++c) if (*c < 32) goto done;
++    if (This->filterspec_count)
++        expected = get_first_ext_from_spec(extbuf, This->filterspecs[This->filetypeindex].pszSpec);
++    if (!expected && This->default_ext && wcslen(This->default_ext) < ARRAY_SIZE(extbuf)-1)
++    { extbuf[0] = '.'; wcscpy(extbuf+1, This->default_ext); expected = extbuf; }
++    if (expected && *expected && wcsicmp(expected, PathFindExtensionW(basename))) goto done;
++    wcscpy(parent, dos);
++    if (!PathRemoveFileSpecW(parent) || (parent_attr = GetFileAttributesW(parent)) == INVALID_FILE_ATTRIBUTES ||
++        !(parent_attr & FILE_ATTRIBUTE_DIRECTORY) ||
++        FAILED(SHCreateItemFromParsingName(parent, NULL, &IID_IShellItem, (void **)&folder)) ||
++        !native_same_item(This->psi_folder, folder)) goto done;
++    if ((pidl = SHSimpleIDListFromPath(dos)))
++        SHCreateShellItemArrayFromIDLists(1, (PCIDLIST_ABSOLUTE_ARRAY)&pidl, &array);
++ done:
++    if (pidl) CoTaskMemFree(pidl);
++    if (folder) IShellItem_Release(folder);
++    HeapFree(GetProcessHeap(), 0, dos);
++    return array;
++}
++
++static const char *native_interactive_save_event(FileDialogImpl *This, char **fields, UINT count)
++{
++    unsigned long index;
++    IShellItemArray *array, *probe;
++    HRESULT hr;
++    if (!strcmp(fields[0], "save-folder") && count == 3)
++    {
++        if (!native_save_filename(This, fields[2])) return "STOCK";
++        return native_folder_change(This, fields[1]);
++    }
++    if (!strcmp(fields[0], "save-type") && count == 3 && native_get_uint(fields[1], &index) && index < This->filterspec_count)
++    {
++        if (!native_save_filename(This, fields[2])) return "STOCK";
++        if (!This->native_type_sent || This->filetypeindex != index)
++        {
++            This->filetypeindex = index;
++            This->native_type_sent = TRUE;
++            set_current_filter(This, This->filterspecs[index].pszSpec);
++            events_OnTypeChange(This);
++        }
++        return "OK";
++    }
++    if (!strcmp(fields[0], "save-selection") && (count == 2 || count == 3))
++    {
++        array = count == 3 ? native_item_array(This, fields+2, 1, FALSE) : NULL;
++        if (count == 3 && !array) return "VETO";
++        /* Exact stock selection event updates visible filename before the sink.
++         * Never treat a new typed filename as an existing shell selection. */
++        if (!native_save_filename(This, fields[1]))
++        { if (array) IShellItemArray_Release(array); return "STOCK"; }
++        if (native_same_array(This->psia_selection, array))
++        { if (array) IShellItemArray_Release(array); return "OK"; }
++        if (This->psia_selection) IShellItemArray_Release(This->psia_selection);
++        This->psia_selection = array;
++        events_OnSelectionChange(This);
++        return "OK";
++    }
++    if (!strcmp(fields[0], "save-accept") && count == 3 && This->psi_folder && This->native_type_sent)
++    {
++        if (!native_save_filename(This, fields[2])) return "STOCK";
++        if (!(array = native_new_save_result(This, fields[1]))) return "VETO";
++        if (This->psia_results) IShellItemArray_Release(This->psia_results);
++        This->psia_results = array; /* GetResult/GetFolder valid during OnFileOk */
++        hr = events_OnFileOk(This);
++        if (hr == S_OK && !This->native_fallback && !This->native_close &&
++            (probe = native_new_save_result(This, fields[1])))
++        {
++            IShellItemArray_Release(probe); /* Recheck no target now exists. */
++            This->native_accepted = TRUE;
++            return "OK";
++        }
++        IShellItemArray_Release(This->psia_results);
++        This->psia_results = NULL;
++        return "VETO";
++    }
++    return "STOCK";
+ }
+ 
+ static const char *native_interactive_event(FileDialogImpl *This, char **fields, UINT count)
+@@ -2733,6 +2838,7 @@
+     HRESULT hr;
+     if (!count || This->native_fallback) return "STOCK";
+     if (This->native_close) return "CANCEL";
++    if (This->native_interactive_save) return native_interactive_save_event(This, fields, count);
+     if (!strcmp(fields[0], "folder") && count == 2)
+         return native_folder_change(This, fields[1]);
+     if (!strcmp(fields[0], "type") && count == 2 &&
+@@ -2799,7 +2905,9 @@
+     else if (This->native_fallback) result = "STOCK";
+     TRACE_(adpicker)("interactive event=%lu kind=%s result=%s\n", sequence,
+         count && (!strcmp(fields[0], "folder") || !strcmp(fields[0], "type") ||
+-        !strcmp(fields[0], "selection") || !strcmp(fields[0], "accept")) ? fields[0] : "unknown", result);
++        !strcmp(fields[0], "selection") || !strcmp(fields[0], "accept") ||
++        !strcmp(fields[0], "save-folder") || !strcmp(fields[0], "save-type") ||
++        !strcmp(fields[0], "save-selection") || !strcmp(fields[0], "save-accept")) ? fields[0] : "unknown", result);
+     size = snprintf(ack, sizeof(ack), "%lu:%s", sequence, result) + 1;
+     native_write_event(response, ack, size);
+     free(buf);
+@@ -2981,7 +3089,7 @@
+     IShellItem *initial_folder;
+     UINT i, count = This->filterspec_count;
+     BOOL picking_folders = This->options & FOS_PICKFOLDERS, interactive = FALSE;
+-    BOOL saving = This->dlg_type == ITEMDLG_TYPE_SAVE;
++    BOOL saving = This->dlg_type == ITEMDLG_TYPE_SAVE, interactive_save = FALSE;
+     WCHAR enabled[4];
+     events_client *cursor;
+     UINT sinks = 0;
+@@ -3009,7 +3117,27 @@
+         This->options == (FOS_DONTADDTORECENT | FOS_ALLOWMULTISELECT) && sinks == 1 && count &&
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_INTERACTIVE", enabled, ARRAY_SIZE(enabled)) == 1 &&
+         enabled[0] == L'1';
+-    if (saving && (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) != 1 ||
++    /* Separate default-off exact AD Save Copy As profile, new files only. */
++    interactive_save = saving && !legacy && sinks == 1 &&
++        (count == 4 || (count == 5 && This->default_ext &&
++            !wcsicmp(This->default_ext, L"PcbDoc") && This->set_filename &&
++            !wcsicmp(PathFindExtensionW(This->set_filename), L".PcbDoc") &&
++            This->filterspecs && This->filetypeindex < count &&
++            This->filterspecs[0].pszSpec && !wcsicmp(This->filterspecs[0].pszSpec, L"*.PcbDoc") &&
++            This->filterspecs[1].pszSpec && !wcsicmp(This->filterspecs[1].pszSpec, L"*.PCB") &&
++            This->filterspecs[2].pszSpec && !wcsicmp(This->filterspecs[2].pszSpec, L"*.PCB") &&
++            This->filterspecs[3].pszSpec && !wcsicmp(This->filterspecs[3].pszSpec, L"*.PcbDoc") &&
++            This->filterspecs[4].pszSpec && !wcsicmp(This->filterspecs[4].pszSpec, L"*.PcbDoc") &&
++            !wcsicmp(This->filterspecs[This->filetypeindex].pszSpec, L"*.PcbDoc") &&
++            GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_INTERACTIVE_PCB_SAVE", enabled, ARRAY_SIZE(enabled)) == 1 &&
++            enabled[0] == L'1')) &&
++        This->options == (FOS_DONTADDTORECENT | FOS_NOREADONLYRETURN | FOS_PATHMUSTEXIST) &&
++        This->set_filename && *This->set_filename && !wcspbrk(This->set_filename, L"\\/:*?\"") &&
++        This->default_ext && *This->default_ext &&
++        GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE", enabled, ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1' &&
++        GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1';
++    interactive = interactive || interactive_save;
++    if (saving && !interactive_save && (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) != 1 ||
+         enabled[0] != L'1' || !(This->options & FOS_OVERWRITEPROMPT) ||
+         !(This->options & FOS_PATHMUSTEXIST) || !(This->options & FOS_NOCHANGEDIR) ||
+         (This->default_ext && !*This->default_ext))) return E_NOTIMPL;
+@@ -3050,7 +3178,7 @@
+     snprintf(filter, sizeof(filter), "%u", This->filetypeindex);
+     args[0] = native_utf8(helper);
+     args[1] = strdup(unix_temp);
+-    args[2] = strdup(interactive ? "open-interactive" :
++    args[2] = strdup(interactive_save ? "save-interactive" : interactive ? "open-interactive" :
+                      saving ? (legacy ? "save-legacy" : "save") :
+                      picking_folders ? "folder" : legacy ? "open-legacy" : "open");
+     args[3] = strdup(options);
+@@ -3071,7 +3199,8 @@
+         This->options, count);
+     if (interactive)
+     {
+-        TRACE_(adpicker)("interactive open profile options=%#lx filters=%u sinks=%u\n", This->options, count, sinks);
++        TRACE_(adpicker)("interactive %s profile options=%#lx filters=%u sinks=%u\n", interactive_save ? "save-new" : "open", This->options, count, sinks);
++        This->native_interactive_save = interactive_save;
+         This->native_interactive = TRUE;
+         This->native_fallback = This->native_accepted = This->native_type_sent = This->native_folder_sent = This->native_close = FALSE;
+         if (!GetCurrentActCtx(&This->user_actctx)) This->user_actctx = INVALID_HANDLE_VALUE;
+@@ -3080,6 +3209,7 @@
+     if (interactive)
+     {
+         This->native_interactive = FALSE;
++        This->native_interactive_save = FALSE;
+         if (This->user_actctx != INVALID_HANDLE_VALUE)
+         {
+             ReleaseActCtx(This->user_actctx);

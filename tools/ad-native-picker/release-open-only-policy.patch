@@ -1,0 +1,9 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -3292,4 +3292,6 @@
+      * The latter retains its original distinct flag and exact five masks.
+      * No generic / no-sink / legacy / DXP / Sch Save native routes. */
++    /* This release is Open only; even explicit Save flags cannot enable a helper. */
++    if (saving) return E_NOTIMPL;
+     if (wcsicmp(name, L"X2.EXE") || legacy || This->filetypeindex != 0 ||
+         !This->psi_setfolder || !This->psi_defaultfolder) return E_NOTIMPL;

@@ -1,0 +1,136 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -2538,6 +2538,125 @@
+     return ref;
+ }
+ 
++
++/* Stock-only QA, exact five-filter Save profile. Never log arbitrary labels,
++ * user filenames, folders, paths or shell item values. Only ASCII format
++ * masks (simple extension or all-files), public vocabulary and suffix class.
++ */
++static BOOL pcb_profile_ext_char(WCHAR c)
++{
++    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
++}
++
++static BOOL pcb_profile_mask(const WCHAR *src, char *out, UINT size)
++{
++    UINT n = 0, ext, items = 0;
++    if (!src || !*src) return FALSE;
++    while (*src)
++    {
++        if (++items > 8 || n + 4 >= size || *src++ != '*') return FALSE;
++        out[n++] = '*';
++        if (*src == '.')
++        {
++            out[n++] = *src++;
++            if (*src == '*') out[n++] = *src++;
++            else
++            {
++                ext = 0;
++                while (pcb_profile_ext_char(*src))
++                {
++                    if (++ext > 15 || n + 2 >= size) return FALSE;
++                    out[n++] = *src++;
++                }
++                if (!ext) return FALSE;
++            }
++        }
++        if (!*src) break;
++        if (*src++ != ';' || !*src || n + 2 >= size) return FALSE;
++        out[n++] = ';';
++    }
++    out[n] = 0;
++    return TRUE;
++}
++
++static BOOL pcb_profile_label(const WCHAR *label, const WCHAR *mask, char *out, UINT size)
++{
++    static const WCHAR * const words[] = {L"PCB", L"Binary", L"ASCII", L"Files", L"File",
++        L"All", L"Documents", L"Document", L"Format", L"Version", L"Protel", L"Advanced",
++        L"Altium", L"Designer", L"PCBdoc", L"PCB99", L"PCB98", L"PCB3", L"PCB4", L"PCB5",
++        L"3.0", L"4.0", L"5.0", L"6.0", L"99", L"98", L"SE", L"2004", L"2006", L"DXP"};
++    const WCHAR *p = label, *start, *suffix;
++    UINT n = 0, tokens = 0, len, i;
++    if (!p || !*p || !mask) return FALSE;
++    while (*p && *p != '(')
++    {
++        if (++tokens > 10) return FALSE;
++        start = p;
++        while (*p && *p != ' ' && *p != '(') p++;
++        len = p - start;
++        if (!len || n + len + 2 >= size) return FALSE;
++        for (i = 0; i < ARRAY_SIZE(words); i++)
++            if (wcslen(words[i]) == len && !wcsnicmp(start, words[i], len)) break;
++        if (i == ARRAY_SIZE(words)) return FALSE;
++        if (n) out[n++] = '_';
++        for (i = 0; i < len; i++) out[n++] = start[i];
++        if (*p == ' ') p++;
++    }
++    if (!n) return FALSE;
++    if (*p == '(')
++    {
++        suffix = p + 1;
++        len = wcslen(mask);
++        /* Parenthetical content must exactly match the already validated mask. */
++        if (wcslen(suffix) != len + 1 || wcsnicmp(suffix, mask, len) ||
++            suffix[len] != ')') return FALSE;
++    }
++    out[n] = 0;
++    return TRUE;
++}
++
++static void trace_pcb_save_profile(FileDialogImpl *This)
++{
++    WCHAR exe[MAX_PATH], *base;
++    const WCHAR *suffix;
++    char defext[16], spec[128], label[128];
++    UINT i, len, sinks = 0;
++    events_client *cursor;
++    if (!TRACE_ON(adpicker) || This->dlg_type != ITEMDLG_TYPE_SAVE ||
++        This->options != (FOS_DONTADDTORECENT | FOS_NOREADONLYRETURN | FOS_PATHMUSTEXIST) ||
++        This->filterspec_count != 5 || !This->filterspecs || !list_empty(&This->cctrls) ||
++        !This->psi_setfolder || !This->psi_defaultfolder || !This->set_filename ||
++        This->filetypeindex >= 5 || !This->default_ext)
++        return;
++    len = GetModuleFileNameW(NULL, exe, ARRAY_SIZE(exe));
++    if (!len || len >= ARRAY_SIZE(exe)) return;
++    base = PathFindFileNameW(exe);
++    if (wcsicmp(base, L"X2.EXE") && wcsicmp(base, L"DXP.EXE")) return;
++    LIST_FOR_EACH_ENTRY(cursor, &This->events_clients, events_client, entry) sinks++;
++    if (sinks != 1) return;
++    /* Default extension is format metadata; source suffix is classified only. */
++    len = wcslen(This->default_ext);
++    if (!len || len >= ARRAY_SIZE(defext)) return;
++    for (i = 0; i < len; i++)
++    {
++        if (!pcb_profile_ext_char(This->default_ext[i])) return;
++        defext[i] = This->default_ext[i];
++    }
++    defext[len] = 0;
++    suffix = PathFindExtensionW(This->set_filename);
++    TRACE_(adpicker)("dialog=%p pcbmeta index=%u default=%s name_suffix=%s\n",
++        This, This->filetypeindex, defext,
++        !*suffix ? "none" : !wcsicmp(suffix, L".PcbDoc") ? "pcbdoc" : "other");
++    for (i = 0; i < 5; i++)
++    {
++        const COMDLG_FILTERSPEC *f = &This->filterspecs[i];
++        BOOL valid = pcb_profile_mask(f->pszSpec, spec, ARRAY_SIZE(spec));
++        BOOL named = valid && pcb_profile_label(f->pszName, f->pszSpec, label, ARRAY_SIZE(label));
++        TRACE_(adpicker)("dialog=%p pcbformat slot=%u mask=%s label=%s\n", This, i,
++            valid ? spec : "UNSUPPORTED", named ? label : "UNRECOGNIZED");
++    }
++}
++
+ static HRESULT WINAPI IFileDialog2_fnShow(IFileDialog2 *iface, HWND hwndOwner)
+ {
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
+@@ -2548,6 +2667,7 @@
+     TRACE_(adpicker)("dialog=%p show type=%u options=%#lx filters=%u sinks=%u custom=%u setfolder=%u defaultfolder=%u filename=%u\n",
+         This, This->dlg_type, This->options, This->filterspec_count, !list_empty(&This->events_clients),
+         !list_empty(&This->cctrls), !!This->psi_setfolder, !!This->psi_defaultfolder, !!This->set_filename);
++    trace_pcb_save_profile(This);
+     return create_dialog(This, hwndOwner);
+ }
+ 

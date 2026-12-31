@@ -181,3 +181,13 @@ bash tools/build-dxmt-modules.sh ./unpacked-release/modules/dxmt ./release-sourc
 The first input can also be the upstream CI ZIP. The build checks its input digests. It reuses only the command shader library
 from the pinned CI build and builds the replacement `d3d11.dll` and Metal
 initializer from source. The other DXMT binaries come from that same build.
+
+### Optional native Apple Open picker (macOS 15+)
+The separately built x86_64 Wine builtin comdlg32 requires the exact Wine 11.16
+source, existing matching configured build objects and stock resource donor
+from Wine Staging 11.16. The source chain is deliberately not part of the
+normal Wine patch list: see tools/ad-native-picker/build-module.py. The
+optional release includes the corresponding verified upstream Wine source
+archive as wine-11.16-native-open-source.tar.xz, these source patches, complete
+helper source and build recipe, and the repository's LGPL notice/license.
+The input resource donor is Wine, not a proprietary Altium file.

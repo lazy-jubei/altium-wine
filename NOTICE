@@ -100,3 +100,12 @@ The Linux kit ships DXVK 3.1.1 (b1a1c99ab52b687cf950d62c88bc2fa316b41663)
 from https://github.com/doitsujin/dxvk with the GDI redraw change in
 patches/dxvk-ad26-gdi.patch. DXVK, dxbc-spirv and libdisplay-info license
 notices are in renderers/ad26-dxvk-linux/licenses/.
+
+Native Apple file picker (optional exact modern X2 Open)
+The comdlg32 module is a modified Wine 11.16 x86_64 Wine builtin under
+GNU LGPL 2.1 or later. The upstream Wine source archive is included
+with any release that optionally distributes this module; exact patch
+chain, source guard, local build recipe and SHA-256 checks are in
+tools/ad-native-picker and patches/0069-comdlg32-ad-native-local-picker.patch.
+The Swift AppKit helper is project source covered by this repository's
+license. No vendor executable, icon, credential or account data is shipped.

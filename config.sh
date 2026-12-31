@@ -92,6 +92,9 @@ AD26_RENDERER="${AD26_RENDERER:-dxvk}"
 AD26_SCHEMATIC_IMPROVEMENTS="${AD26_SCHEMATIC_IMPROVEMENTS:-0}"
 # Experimental AMD Navi21/MoltenVK depth-state transition split; off by default.
 AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT:-0}"
+# Exact-profile Apple Open picker (macOS 15+, matched release payload only).
+# Review build stays off until normal canonical launcher QA succeeds.
+AD26_NATIVE_OPEN="${AD26_NATIVE_OPEN:-0}"
 AD26_D2D_PRIMITIVE_CACHE="${AD26_D2D_PRIMITIVE_CACHE:-1}"
 AD26_D2D_BATCH="${AD26_D2D_BATCH:-1}"
 

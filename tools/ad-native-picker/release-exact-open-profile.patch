@@ -1,0 +1,234 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -3080,4 +3080,185 @@
+ }
+ 
++/* Exact Open admission uses the same bounded v3 digest as the stock-only
++ * QA measurement. Expected reference is external build-reviewed input;
++ * it is compiled into this PE, never taken from environment or runtime. */
++#include "ad-open-profile-reference.h"
++
++struct open_digest_sha256
++{
++    UINT h[8], bytes, used;
++    unsigned char block[64];
++};
++
++static UINT open_digest_rotr(UINT x, UINT n) { return (x >> n) | (x << (32-n)); }
++
++static void open_digest_compress(struct open_digest_sha256 *ctx)
++{
++    static const UINT k[64] = {
++        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
++        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
++        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
++        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
++        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
++        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
++        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
++        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
++    };
++    UINT w[64], a,b,c,d,e,f,g,h,i,s0,s1,t1,t2;
++    for (i=0;i<16;i++)
++    {
++        const unsigned char *p = ctx->block + 4*i;
++        w[i] = ((UINT)p[0]<<24) | ((UINT)p[1]<<16) | ((UINT)p[2]<<8) | p[3];
++    }
++    for (;i<64;i++)
++    {
++        s0 = open_digest_rotr(w[i-15],7)^open_digest_rotr(w[i-15],18)^(w[i-15]>>3);
++        s1 = open_digest_rotr(w[i-2],17)^open_digest_rotr(w[i-2],19)^(w[i-2]>>10);
++        w[i] = w[i-16]+s0+w[i-7]+s1;
++    }
++    a=ctx->h[0]; b=ctx->h[1]; c=ctx->h[2]; d=ctx->h[3];
++    e=ctx->h[4]; f=ctx->h[5]; g=ctx->h[6]; h=ctx->h[7];
++    for (i=0;i<64;i++)
++    {
++        s1=open_digest_rotr(e,6)^open_digest_rotr(e,11)^open_digest_rotr(e,25);
++        t1=h+s1+((e&f)^(~e&g))+k[i]+w[i];
++        s0=open_digest_rotr(a,2)^open_digest_rotr(a,13)^open_digest_rotr(a,22);
++        t2=s0+((a&b)^(a&c)^(b&c));
++        h=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2;
++    }
++    ctx->h[0]+=a; ctx->h[1]+=b; ctx->h[2]+=c; ctx->h[3]+=d;
++    ctx->h[4]+=e; ctx->h[5]+=f; ctx->h[6]+=g; ctx->h[7]+=h;
++}
++
++static void open_digest_init(struct open_digest_sha256 *ctx)
++{
++    static const UINT initial[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
++                                    0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
++    memcpy(ctx->h,initial,sizeof(initial));
++    ctx->bytes = ctx->used = 0;
++}
++
++static void open_digest_update(struct open_digest_sha256 *ctx,const void *data,UINT n)
++{
++    const unsigned char *p=data;
++    ctx->bytes += n;
++    while (n)
++    {
++        UINT take = n < 64-ctx->used ? n : 64-ctx->used;
++        memcpy(ctx->block+ctx->used,p,take);
++        ctx->used+=take; p+=take; n-=take;
++        if (ctx->used==64) { open_digest_compress(ctx); ctx->used=0; }
++    }
++}
++
++/* All accepted inputs < ~240 KiB, so bit length safely fits 32 bits. */
++static void open_digest_finish(struct open_digest_sha256 *ctx,char hex[65])
++{
++    static const char digits[]="0123456789abcdef";
++    UINT bits=ctx->bytes*8, i,j,v;
++    unsigned char pad=0x80, zero=0, length[8]={0};
++    open_digest_update(ctx,&pad,1);
++    while (ctx->used!=56) open_digest_update(ctx,&zero,1);
++    for (i=0;i<4;i++) length[7-i]=(unsigned char)(bits>>(8*i));
++    open_digest_update(ctx,length,8);
++    for (i=0;i<8;i++)
++        for (j=0;j<8;j++)
++        {
++            v=(ctx->h[i]>>(28-4*j))&15;
++            hex[8*i+j]=digits[v];
++        }
++    hex[64]=0;
++}
++
++
++enum open_digest_grammar
++{
++    OPEN_DIGEST_OK, OPEN_DIGEST_EMPTY, OPEN_DIGEST_COUNT, OPEN_DIGEST_PREFIX,
++    OPEN_DIGEST_SEPARATOR, OPEN_DIGEST_SEGMENT, OPEN_DIGEST_LENGTH,
++    OPEN_DIGEST_SPACE, OPEN_DIGEST_PATH, OPEN_DIGEST_NONASCII,
++    OPEN_DIGEST_OTHER, OPEN_DIGEST_CAPACITY
++};
++
++static enum open_digest_grammar open_digest_mask(const WCHAR *src,char *out,UINT size)
++{
++    UINT n=0,items=0,ext,segments;
++    if (!src || !*src || !out || !size) return OPEN_DIGEST_EMPTY;
++    while (*src)
++    {
++        if (++items>64) return OPEN_DIGEST_COUNT;
++        if (n+4>=size) return OPEN_DIGEST_CAPACITY;
++        if (*src++!='*') return OPEN_DIGEST_PREFIX;
++        out[n++]='*';
++        if (*src=='.')
++        {
++            out[n++]=*src++;
++            ext=0; segments=1;
++            while (*src && *src!=';')
++            {
++                WCHAR c=*src++;
++                if (c>='A' && c<='Z') c+='a'-'A';
++                if (c=='.')
++                {
++                    if (!ext || ++segments>3) return OPEN_DIGEST_SEGMENT;
++                    ext=0;
++                }
++                else
++                {
++                    if (++ext>15) return OPEN_DIGEST_LENGTH;
++                    if (c==' ' || c=='\t' || c=='\r' || c=='\n') return OPEN_DIGEST_SPACE;
++                    if (c=='/' || c=='\\' || c==':') return OPEN_DIGEST_PATH;
++                    if (c>127) return OPEN_DIGEST_NONASCII;
++                    if (!((c>='a' && c<='z') || (c>='0' && c<='9') ||
++                          c=='_' || c=='-' || c=='*' || c=='?')) return OPEN_DIGEST_OTHER;
++                }
++                if (n+2>=size) return OPEN_DIGEST_CAPACITY;
++                out[n++]=c;
++            }
++            if (!ext) return OPEN_DIGEST_SEGMENT;
++        }
++        if (!*src) break;
++        if (*src++!=';' || !*src) return OPEN_DIGEST_SEPARATOR;
++        if (n+2>=size) return OPEN_DIGEST_CAPACITY;
++        out[n++]=';';
++    }
++    out[n]=0;
++    return OPEN_DIGEST_OK;
++}
++
++/* Domain separator and NUL-framed normalized rows: row boundaries,
++ * duplicate masks and original row/mask order are part of the digest. */
++static void open_digest_begin(struct open_digest_sha256 *ctx)
++{
++    static const char domain[]="ADOpenMasks-v3";
++    open_digest_init(ctx);
++    open_digest_update(ctx,domain,sizeof(domain));
++}
++
++static enum open_digest_grammar open_digest_row(struct open_digest_sha256 *ctx,const WCHAR *mask)
++{
++    char row[4096];
++    enum open_digest_grammar result=open_digest_mask(mask,row,ARRAY_SIZE(row));
++    if (result!=OPEN_DIGEST_OK) return result;
++    open_digest_update(ctx,row,strlen(row)+1);
++    return OPEN_DIGEST_OK;
++}
++
++static BOOL open_digest_matches(FileDialogImpl *This)
++{
++    static const char digits[]="0123456789abcdef";
++    struct open_digest_sha256 ctx;
++    char actual[65];
++    UINT i;
++    if (This->filterspec_count!=67 || !This->filterspecs) return FALSE;
++    open_digest_begin(&ctx);
++    for (i=0;i<67;i++)
++        if (open_digest_row(&ctx,This->filterspecs[i].pszSpec)!=OPEN_DIGEST_OK) return FALSE;
++    open_digest_finish(&ctx,actual);
++    for (i=0;i<32;i++)
++        if (actual[2*i]!=digits[ad_open_profile_expected[i]>>4] ||
++            actual[2*i+1]!=digits[ad_open_profile_expected[i]&15]) return FALSE;
++    return TRUE;
++}
++
+ static HRESULT show_native_panel(FileDialogImpl *This, HWND owner, BOOL legacy)
+ {
+@@ -3108,12 +3289,12 @@
+     name = wcsrchr(exe, '\\');
+     name = name ? name + 1 : exe;
+-    /* Partial release-scope proof: only the fully observed modern PCB
+-     * Save Copy As profile. Other Open/Save/legacy/no-sink profiles remain
+-     * stock until their exact public ordered filter masks are captured.
+-     * Separate build and runtime opt-ins; never substituted into QA builds. */
+-    if (wcsicmp(name, L"X2.EXE") || legacy || !saving || count != 5 ||
+-        This->filetypeindex != 0 || !This->psi_setfolder || !This->psi_defaultfolder ||
++    /* Separate independently exact profiles: modern Open and PCB Save only.
++     * The latter retains its original distinct flag and exact five masks.
++     * No generic / no-sink / legacy / DXP / Sch Save native routes. */
++    if (wcsicmp(name, L"X2.EXE") || legacy || This->filetypeindex != 0 ||
++        !This->psi_setfolder || !This->psi_defaultfolder) return E_NOTIMPL;
++    if (saving && (count != 5 ||
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_RELEASE_PCB_ONLY", enabled, ARRAY_SIZE(enabled)) != 1 ||
+-        enabled[0] != L'1') return E_NOTIMPL;
++        enabled[0] != L'1')) return E_NOTIMPL;
+ 
+     /* Only the actual observed standard AD local-open option profile with
+@@ -3122,7 +3303,12 @@
+     LIST_FOR_EACH_ENTRY(cursor, &This->events_clients, events_client, entry) sinks++;
+     interactive = !legacy && This->dlg_type == ITEMDLG_TYPE_OPEN &&
+-        This->options == (FOS_DONTADDTORECENT | FOS_ALLOWMULTISELECT) && sinks == 1 && count &&
++        This->options == (FOS_DONTADDTORECENT | FOS_ALLOWMULTISELECT) && sinks == 1 && count == 67 &&
++        !This->default_ext && !This->set_filename && !This->native_stock_required &&
++        list_empty(&This->cctrls) && !This->hmenu_opendropdown &&
++        !This->custom_cancelbutton && !This->custom_filenamelabel &&
++        GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT", enabled, ARRAY_SIZE(enabled)) == 1 &&
++        enabled[0] == L'1' &&
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_INTERACTIVE", enabled, ARRAY_SIZE(enabled)) == 1 &&
+-        enabled[0] == L'1';
++        enabled[0] == L'1' && open_digest_matches(This);
+     /* Separate default-off exact AD Save Copy As profile, new files only. */
+     interactive_save = saving && !legacy && sinks == 1 &&
+@@ -3144,7 +3330,7 @@
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE", enabled, ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1' &&
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1';
+-    /* Do not let any generic non-interactive route use the release helper
+-     * even when a user independently enables the earlier prototype flag. */
+-    if (!interactive_save) return E_NOTIMPL;
++    /* No generic non-interactive route can reach a helper, even when
++     * old prototype flags are set. Both exact checks run before helper use. */
++    if (!interactive_save && !interactive) return E_NOTIMPL;
+     interactive = interactive || interactive_save;
+     if (saving && !interactive_save && (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) != 1 ||

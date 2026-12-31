@@ -1,0 +1,28 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -3107,7 +3107,14 @@
+     if (!exe_len || exe_len >= ARRAY_SIZE(exe)) return E_NOTIMPL;
+     name = wcsrchr(exe, '\\');
+     name = name ? name + 1 : exe;
+-    if (wcsicmp(name, L"X2.EXE") && wcsicmp(name, L"DXP.EXE")) return E_NOTIMPL;
++    /* Partial release-scope proof: only the fully observed modern PCB
++     * Save Copy As profile. Other Open/Save/legacy/no-sink profiles remain
++     * stock until their exact public ordered filter masks are captured.
++     * Separate build and runtime opt-ins; never substituted into QA builds. */
++    if (wcsicmp(name, L"X2.EXE") || legacy || !saving || count != 5 ||
++        This->filetypeindex != 0 || !This->psi_setfolder || !This->psi_defaultfolder ||
++        GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_RELEASE_PCB_ONLY", enabled, ARRAY_SIZE(enabled)) != 1 ||
++        enabled[0] != L'1') return E_NOTIMPL;
+ 
+     /* Only the actual observed standard AD local-open option profile with
+      * one sink is eligible for the interactive prototype. It is explicitly
+@@ -3136,6 +3143,9 @@
+         This->default_ext && *This->default_ext &&
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE", enabled, ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1' &&
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1';
++    /* Do not let any generic non-interactive route use the release helper
++     * even when a user independently enables the earlier prototype flag. */
++    if (!interactive_save) return E_NOTIMPL;
+     interactive = interactive || interactive_save;
+     if (saving && !interactive_save && (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) != 1 ||
+         enabled[0] != L'1' || !(This->options & FOS_OVERWRITEPROMPT) ||

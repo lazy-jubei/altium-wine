@@ -1,0 +1,60 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -152,6 +152,7 @@
+     HANDLE user_actctx;
+     BOOL native_interactive, native_fallback, native_accepted, native_type_sent, native_folder_sent, native_close;
+     BOOL native_stock_required;
++    BOOL native_in_type_callback, native_type_window_query;
+     HRESULT native_close_hr;
+ } FileDialogImpl;
+ 
+@@ -271,8 +272,28 @@
+     {
+         TRACE("Notifying %p\n", cursor);
+         {
+-            HRESULT callback_hr = IFileDialogEvents_OnTypeChange(cursor->pfde, (IFileDialog*)&This->IFileDialog2_iface);
+-            if (This->native_interactive) TRACE_(adpicker)("callback=OnTypeChange return=%#lx\n", callback_hr);
++            BOOL old_in_type = This->native_in_type_callback;
++            BOOL old_query = This->native_type_window_query;
++            HRESULT callback_hr;
++            if (This->native_interactive)
++            {
++                This->native_in_type_callback = TRUE;
++                This->native_type_window_query = FALSE;
++            }
++            callback_hr = IFileDialogEvents_OnTypeChange(cursor->pfde, (IFileDialog*)&This->IFileDialog2_iface);
++            if (This->native_interactive)
++            {
++                TRACE_(adpicker)("callback=OnTypeChange return=%#lx\n", callback_hr);
++                if (This->native_type_window_query)
++                {
++                    /* Only a sink that accepts the actual windowless answer
++                     * can continue. A failed/non-S_OK callback needs stock. */
++                    TRACE_(adpicker)("native type windowless callback_ok=%u\n", callback_hr == S_OK);
++                    if (callback_hr != S_OK) This->native_fallback = TRUE;
++                }
++                This->native_in_type_callback = old_in_type;
++                This->native_type_window_query = old_query;
++            }
+         }
+     }
+ 
+@@ -4571,6 +4592,18 @@
+ static HRESULT WINAPI IOleWindow_fnGetWindow(IOleWindow *iface, HWND *phwnd)
+ {
+     FileDialogImpl *This = impl_from_IOleWindow(iface);
++    /* The AppKit panel has no Win32 dialog HWND. IOleWindow explicitly
++     * returns E_FAIL for a windowless object. Do not substitute the disabled
++     * Win32 owner or create a pretend HWND. Restrict to the observed
++     * OnTypeChange query; all other interactive contexts still fall back. */
++    if (This->native_interactive && This->native_in_type_callback &&
++        !This->dlg_hwnd && phwnd && !This->native_fallback && !This->native_close)
++    {
++        *phwnd = NULL;
++        This->native_type_window_query = TRUE;
++        TRACE_(adpicker)("native type IOleWindow windowless=1 return=%#lx\n", E_FAIL);
++        return E_FAIL;
++    }
+     if (This->native_interactive)
+     {
+         TRACE_(adpicker)("native fallback api=%s already=%u type_sent=%u folder_sent=%u\n",

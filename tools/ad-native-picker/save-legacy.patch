@@ -1,0 +1,342 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -30,6 +30,7 @@
+ #include "shlwapi.h"
+ 
+ #include "commdlg.h"
++#include "cderr.h"
+ #include "cdlg.h"
+ #include "filedlgbrowser.h"
+ 
+@@ -2842,7 +2843,7 @@
+     return status;
+ }
+ 
+-static HRESULT native_panel_results(FileDialogImpl *This, const WCHAR *file)
++static HRESULT native_panel_results(FileDialogImpl *This, const WCHAR *file, BOOL legacy)
+ {
+     HRESULT hr = E_NOTIMPL;
+     HANDLE handle;
+@@ -2875,7 +2876,33 @@
+         DWORD attr;
+         if (!(dos = wine_get_dos_file_name(path))) goto done;
+         attr = GetFileAttributesW(dos);
+-        if (attr == INVALID_FILE_ATTRIBUTES ||
++        if (This->dlg_type == ITEMDLG_TYPE_SAVE)
++        {
++            WCHAR parent[MAX_PATH], extension[MAX_PATH], *basename, *expected = NULL;
++            DWORD parent_attr;
++            if (wcslen(dos) >= ARRAY_SIZE(parent)) { HeapFree(GetProcessHeap(), 0, dos); goto done; }
++            basename = PathFindFileNameW(dos);
++            if (!legacy && This->filterspec_count)
++                expected = get_first_ext_from_spec(extension, This->filterspecs[index].pszSpec);
++            if (!legacy && !expected && This->default_ext && wcslen(This->default_ext) < ARRAY_SIZE(extension) - 1)
++            {
++                extension[0] = '.';
++                wcscpy(extension + 1, This->default_ext);
++                expected = extension;
++            }
++            if ((expected && *expected && wcsicmp(expected, PathFindExtensionW(basename))) ||
++                (legacy && This->default_ext && *This->default_ext && !*PathFindExtensionW(basename)) ||
++                !*basename || RtlIsDosDeviceName_U(dos) || basename[wcslen(basename)-1] == '.' || basename[wcslen(basename)-1] == ' ' || wcspbrk(basename, L"<>:\"/\\|?*") ||
++                (attr != INVALID_FILE_ATTRIBUTES && ((attr & FILE_ATTRIBUTE_DIRECTORY) ||
++                ((This->options & FOS_NOREADONLYRETURN) && (attr & FILE_ATTRIBUTE_READONLY)))))
++            { HeapFree(GetProcessHeap(), 0, dos); goto done; }
++            wcscpy(parent, dos);
++            if (!PathRemoveFileSpecW(parent) ||
++                (parent_attr = GetFileAttributesW(parent)) == INVALID_FILE_ATTRIBUTES ||
++                !(parent_attr & FILE_ATTRIBUTE_DIRECTORY))
++            { HeapFree(GetProcessHeap(), 0, dos); goto done; }
++        }
++        else if (attr == INVALID_FILE_ATTRIBUTES ||
+             !!(attr & FILE_ATTRIBUTE_DIRECTORY) != !!(This->options & FOS_PICKFOLDERS))
+         {
+             HeapFree(GetProcessHeap(), 0, dos);
+@@ -2923,7 +2950,7 @@
+     return hr;
+ }
+ 
+-static HRESULT show_native_panel(FileDialogImpl *This, HWND owner)
++static HRESULT show_native_panel(FileDialogImpl *This, HWND owner, BOOL legacy)
+ {
+     HRESULT hr = E_NOTIMPL;
+     WCHAR *helper = NULL, *folder = NULL, tempdir[MAX_PATH], tempfile[MAX_PATH] = {0};
+@@ -2933,6 +2960,7 @@
+     IShellItem *initial_folder;
+     UINT i, count = This->filterspec_count;
+     BOOL picking_folders = This->options & FOS_PICKFOLDERS, interactive = FALSE;
++    BOOL saving = This->dlg_type == ITEMDLG_TYPE_SAVE;
+     WCHAR enabled[4];
+     events_client *cursor;
+     UINT sinks = 0;
+@@ -2940,6 +2968,9 @@
+     static const DWORD supported = FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR |
+         FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST |
+         FOS_STRICTFILETYPES | FOS_DONTADDTORECENT | FOS_FORCESHOWHIDDEN | FOS_NODEREFERENCELINKS;
++    static const DWORD save_supported = FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST |
++        FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN | FOS_DONTADDTORECENT | FOS_FORCESHOWHIDDEN |
++        FOS_NOTESTFILECREATE | FOS_STRICTFILETYPES | FOS_NODEREFERENCELINKS;
+     WCHAR exe[MAX_PATH], *name;
+     DWORD pid, exe_len;
+ 
+@@ -2953,13 +2984,17 @@
+      * one sink is eligible for the interactive prototype. It is explicitly
+      * opt-in and the helper retains a Windows-locations action. */
+     LIST_FOR_EACH_ENTRY(cursor, &This->events_clients, events_client, entry) sinks++;
+-    interactive = This->dlg_type == ITEMDLG_TYPE_OPEN &&
++    interactive = !legacy && This->dlg_type == ITEMDLG_TYPE_OPEN &&
+         This->options == (FOS_DONTADDTORECENT | FOS_ALLOWMULTISELECT) && sinks == 1 && count &&
+         GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_INTERACTIVE", enabled, ARRAY_SIZE(enabled)) == 1 &&
+         enabled[0] == L'1';
+-    if (This->native_stock_required || This->dlg_type != ITEMDLG_TYPE_OPEN ||
++    if (saving && (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_SAVE", enabled, ARRAY_SIZE(enabled)) != 1 ||
++        enabled[0] != L'1' || !(This->options & FOS_OVERWRITEPROMPT) ||
++        !(This->options & FOS_PATHMUSTEXIST) || !(This->options & FOS_NOCHANGEDIR) ||
++        (This->default_ext && !*This->default_ext))) return E_NOTIMPL;
++    if (This->native_stock_required ||
+         (!interactive && (!(This->options & FOS_FORCEFILESYSTEM) || !list_empty(&This->events_clients))) ||
+-        (This->options & ~supported) ||
++        (This->options & ~(saving ? save_supported : supported)) ||
+         !list_empty(&This->cctrls) || This->hmenu_opendropdown ||
+         This->custom_cancelbutton || This->custom_filenamelabel || count > 256)
+     {
+@@ -2994,7 +3029,9 @@
+     snprintf(filter, sizeof(filter), "%u", This->filetypeindex);
+     args[0] = native_utf8(helper);
+     args[1] = strdup(unix_temp);
+-    args[2] = strdup(interactive ? "open-interactive" : picking_folders ? "folder" : "open");
++    args[2] = strdup(interactive ? "open-interactive" :
++                     saving ? (legacy ? "save-legacy" : "save") :
++                     picking_folders ? "folder" : legacy ? "open-legacy" : "open");
+     args[3] = strdup(options);
+     args[4] = strdup(filter);
+     args[5] = native_utf8(This->custom_title);
+@@ -3052,7 +3089,7 @@
+     }
+     else if (!result)
+     {
+-        hr = native_panel_results(This, tempfile);
++        hr = native_panel_results(This, tempfile, legacy);
+         /* Do not open a second picker after the user completed the first. */
+         if (hr == E_NOTIMPL) hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+     }
+@@ -3081,7 +3118,7 @@
+     if (This->native_interactive) return E_UNEXPECTED;
+     This->opendropdown_has_selection = FALSE;
+ 
+-    hr = show_native_panel(This, hwndOwner);
++    hr = show_native_panel(This, hwndOwner, FALSE);
+     return hr == E_NOTIMPL ? create_dialog(This, hwndOwner) : hr;
+ }
+ 
+@@ -5475,3 +5512,165 @@
+ {
+     return FileDialog_constructor(pUnkOuter, riid, ppv, ITEMDLG_TYPE_SAVE);
+ }
++
++/* Only explicit, ordinary Unicode Explorer-style OPENFILENAME calls.
++ * The public COM dialog is used as a private local-selection adapter, not
++ * a substitute stock dialog: E_NOTIMPL returns to the original legacy API. */
++HRESULT AD_native_legacy_file_dialog(OPENFILENAMEW *ofn, BOOL save)
++{
++    const DWORD allowed = OFN_EXPLORER | OFN_HIDEREADONLY | OFN_NOCHANGEDIR |
++        OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT |
++        OFN_OVERWRITEPROMPT | OFN_NOREADONLYRETURN | OFN_DONTADDTORECENT |
++        OFN_NODEREFERENCELINKS | OFN_FORCESHOWHIDDEN | OFN_ENABLESIZING |
++        OFN_NOTESTFILECREATE | OFN_EXTENSIONDIFFERENT;
++    IFileDialog2 *dlg = NULL;
++    FileDialogImpl *This;
++    IShellItem *folder = NULL, *item = NULL;
++    IShellItemArray *results;
++    COMDLG_FILTERSPEC filters[256];
++    const WCHAR *p, *name, *extension;
++    WCHAR enabled[4], **paths = NULL, *dir = NULL, *dest;
++    DWORD options, count = 0, i, filter_count = 0;
++    size_t need = 0, dir_len = 0, len, offset = 0, ext_offset = 0;
++    HRESULT hr = E_NOTIMPL;
++
++    if (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_LEGACY", enabled, ARRAY_SIZE(enabled)) != 1 ||
++        enabled[0] != L'1' || ofn->lStructSize != sizeof(*ofn) || ofn->FlagsEx ||
++        (ofn->Flags & ~allowed) || !(ofn->Flags & OFN_EXPLORER) ||
++        !(ofn->Flags & OFN_HIDEREADONLY) || !(ofn->Flags & OFN_NOCHANGEDIR) ||
++        !(ofn->Flags & OFN_PATHMUSTEXIST) ||
++        (save ? !(ofn->Flags & OFN_OVERWRITEPROMPT) || (ofn->Flags & (OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST))
++              : !(ofn->Flags & OFN_FILEMUSTEXIST) || (ofn->Flags & OFN_OVERWRITEPROMPT)) ||
++        !ofn->lpstrFile || ofn->nMaxFile < 2 || !ofn->lpstrInitialDir ||
++        !ofn->lpstrInitialDir[0] || (ofn->lpstrDefExt && !ofn->lpstrDefExt[0]) || ofn->lpstrCustomFilter || ofn->lpfnHook || ofn->lpTemplateName)
++        return E_NOTIMPL;
++
++    /* Absolute initial folders and simple initial basenames only. Preserve
++     * stock precedence, hook and custom/template/MRU behavior otherwise. */
++    if (PathIsRelativeW(ofn->lpstrInitialDir) || (ofn->lpstrFile[0] &&
++        (wcsnlen(ofn->lpstrFile, ofn->nMaxFile) == ofn->nMaxFile ||
++         wcspbrk(ofn->lpstrFile, L"\\/:*?\""))))
++        return E_NOTIMPL;
++    if (ofn->lpstrFilter)
++    {
++        for (p = ofn->lpstrFilter; *p; )
++        {
++            if (filter_count == ARRAY_SIZE(filters)) return E_NOTIMPL;
++            filters[filter_count].pszName = p;
++            len = wcsnlen(p, 4096);
++            if (len == 4096) return E_NOTIMPL;
++            p += len + 1;
++            if (!*p) return E_NOTIMPL;
++            filters[filter_count].pszSpec = p;
++            len = wcsnlen(p, 4096);
++            if (len == 4096) return E_NOTIMPL;
++            p += len + 1;
++            filter_count++;
++        }
++    }
++    if (FAILED(save ? FileSaveDialog_Constructor(NULL, &IID_IFileDialog2, (void **)&dlg)
++                    : FileOpenDialog_Constructor(NULL, &IID_IFileDialog2, (void **)&dlg))) goto done;
++    This = impl_from_IFileDialog2(dlg);
++    options = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
++    if (!save) options |= FOS_FILEMUSTEXIST;
++    if (ofn->Flags & OFN_ALLOWMULTISELECT) options |= FOS_ALLOWMULTISELECT;
++    if (ofn->Flags & OFN_OVERWRITEPROMPT) options |= FOS_OVERWRITEPROMPT;
++    if (ofn->Flags & OFN_NOREADONLYRETURN) options |= FOS_NOREADONLYRETURN;
++    if (ofn->Flags & OFN_DONTADDTORECENT) options |= FOS_DONTADDTORECENT;
++    if (ofn->Flags & OFN_NODEREFERENCELINKS) options |= FOS_NODEREFERENCELINKS;
++    if (ofn->Flags & OFN_FORCESHOWHIDDEN) options |= FOS_FORCESHOWHIDDEN;
++    if (ofn->Flags & OFN_NOTESTFILECREATE) options |= FOS_NOTESTFILECREATE;
++    if (FAILED(IFileDialog2_SetOptions(dlg, options)) ||
++        FAILED(SHCreateItemFromParsingName(ofn->lpstrInitialDir, NULL, &IID_IShellItem, (void **)&folder)) ||
++        FAILED(IFileDialog2_SetFolder(dlg, folder))) goto done;
++    if (filter_count && (FAILED(IFileDialog2_SetFileTypes(dlg, filter_count, filters)) ||
++        FAILED(IFileDialog2_SetFileTypeIndex(dlg, ofn->nFilterIndex && ofn->nFilterIndex <= filter_count ? ofn->nFilterIndex : 1)))) goto done;
++    if ((ofn->lpstrTitle && FAILED(IFileDialog2_SetTitle(dlg, ofn->lpstrTitle))) ||
++        (ofn->lpstrFile[0] && FAILED(IFileDialog2_SetFileName(dlg, ofn->lpstrFile))) ||
++        (ofn->lpstrDefExt && FAILED(IFileDialog2_SetDefaultExtension(dlg, ofn->lpstrDefExt)))) goto done;
++
++    hr = show_native_panel(This, ofn->hwndOwner, TRUE);
++    if (hr != S_OK) goto done;
++    /* User has completed the native chooser; never surprise them with an
++     * additional dialog on bad result or insufficient output capacity. */
++    hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++    if (!(results = This->psia_results) || FAILED(IShellItemArray_GetCount(results, &count)) ||
++        !count || count > 1024 || (!(ofn->Flags & OFN_ALLOWMULTISELECT) && count != 1) ||
++        !(paths = calloc(count, sizeof(*paths)))) goto done;
++    for (i = 0; i < count; i++)
++    {
++        if (FAILED(IShellItemArray_GetItemAt(results, i, &item))) goto done;
++        if (FAILED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &paths[i]))) goto done;
++        IShellItem_Release(item); item = NULL;
++    }
++    if (count == 1)
++    {
++        name = PathFindFileNameW(paths[0]);
++        extension = PathFindExtensionW(paths[0]);
++        offset = name - paths[0];
++        ext_offset = *extension ? extension - paths[0] + 1 : 0;
++        need = wcslen(paths[0]) + 1 + !!(ofn->Flags & OFN_ALLOWMULTISELECT);
++    }
++    else
++    {
++        if (!(dir = wcsdup(paths[0]))) goto done;
++        name = PathFindFileNameW(dir);
++        if (name == dir || !PathRemoveFileSpecW(dir)) goto done;
++        dir_len = wcslen(dir);
++        need = dir_len + 2;
++        offset = dir_len + 1;
++        for (i = 0; i < count; i++)
++        {
++            name = PathFindFileNameW(paths[i]);
++            if (name == paths[i] || (size_t)(name - paths[i]) != dir_len + (dir[dir_len-1] == '\\' ? 0 : 1) ||
++                wcsnicmp(paths[i], dir, dir_len)) goto done;
++            need += wcslen(name) + 1;
++        }
++    }
++    if (need > ofn->nMaxFile || offset > 0xffff || ext_offset > 0xffff)
++    {
++        *(WORD *)ofn->lpstrFile = min(need, 0xffff);
++        COMDLG32_SetCommDlgExtendedError(FNERR_BUFFERTOOSMALL);
++        hr = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++        goto done;
++    }
++    dest = ofn->lpstrFile;
++    if (count == 1)
++    {
++        wcscpy(dest, paths[0]);
++        if (ofn->Flags & OFN_ALLOWMULTISELECT) dest[wcslen(dest) + 1] = 0;
++        if (ofn->lpstrFileTitle && ofn->nMaxFileTitle)
++            lstrcpynW(ofn->lpstrFileTitle, PathFindFileNameW(paths[0]), ofn->nMaxFileTitle);
++        if (ofn->lpstrDefExt)
++        {
++            extension = PathFindExtensionW(paths[0]);
++            if (*extension) extension++;
++            if (wcsicmp(extension, ofn->lpstrDefExt)) ofn->Flags |= OFN_EXTENSIONDIFFERENT;
++            else ofn->Flags &= ~OFN_EXTENSIONDIFFERENT;
++        }
++    }
++    else
++    {
++        wcscpy(dest, dir); dest += dir_len + 1;
++        for (i = 0; i < count; i++)
++        {
++            name = PathFindFileNameW(paths[i]);
++            wcscpy(dest, name); dest += wcslen(name) + 1;
++        }
++        *dest = 0;
++    }
++    ofn->nFileOffset = offset;
++    ofn->nFileExtension = ext_offset;
++    if (filter_count) ofn->nFilterIndex = This->filetypeindex + 1;
++    ofn->Flags &= ~OFN_READONLY;
++    hr = S_OK;
++done:
++    if (item) IShellItem_Release(item);
++    if (paths) { for (i = 0; i < count; i++) CoTaskMemFree(paths[i]); free(paths); }
++    free(dir);
++    if (folder) IShellItem_Release(folder);
++    if (dlg) IFileDialog2_Release(dlg);
++    if (hr != E_NOTIMPL && hr != HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER))
++        COMDLG32_SetCommDlgExtendedError(0);
++    return hr;
++}
+--- a/dlls/comdlg32/filedlg.c
++++ b/dlls/comdlg32/filedlg.c
+@@ -4144,6 +4144,8 @@
+             !(flags & OFN_EXPLORER));
+ }
+ 
++extern HRESULT AD_native_legacy_file_dialog(OPENFILENAMEW *ofn, BOOL save);
++
+ /* ------------------ APIs ---------------------- */
+ 
+ /***********************************************************************
+@@ -4205,6 +4207,16 @@
+     if (ofn->Flags & OFN_FILEMUSTEXIST)
+         ofn->Flags |= OFN_PATHMUSTEXIST;
+ 
++    {
++        HRESULT hr = AD_native_legacy_file_dialog(ofn, FALSE);
++        if (hr != E_NOTIMPL)
++        {
++            if (hr == S_OK && (!(ofn->Flags & OFN_ALLOWMULTISELECT) || !ofn->lpstrFile[wcslen(ofn->lpstrFile) + 1]))
++                FILEDLG95_MRU_save_filename(ofn->lpstrFile);
++            return hr == S_OK;
++        }
++    }
++
+     if (is_win16_looks(ofn->Flags))
+         return GetFileName31W(ofn, OPEN_DIALOG);
+     else
+@@ -4263,6 +4275,16 @@
+     {
+         COMDLG32_SetCommDlgExtendedError( CDERR_STRUCTSIZE );
+         return FALSE;
++    }
++
++    {
++        HRESULT hr = AD_native_legacy_file_dialog(ofn, TRUE);
++        if (hr != E_NOTIMPL)
++        {
++            if (hr == S_OK && (!(ofn->Flags & OFN_ALLOWMULTISELECT) || !ofn->lpstrFile[wcslen(ofn->lpstrFile) + 1]))
++                FILEDLG95_MRU_save_filename(ofn->lpstrFile);
++            return hr == S_OK;
++        }
+     }
+ 
+     if (is_win16_looks(ofn->Flags))

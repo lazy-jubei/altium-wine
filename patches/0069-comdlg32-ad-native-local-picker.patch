@@ -1,0 +1,269 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -23,6 +23,7 @@
+ #define COBJMACROS
+ #include "windef.h"
+ #include "winbase.h"
++#include "winternl.h"
+ #include "winuser.h"
+ #include "wingdi.h"
+ #include "winreg.h"
+@@ -2519,14 +2520,257 @@
+     return ref;
+ }
+ 
++/* The optional host helper presents the native macOS panel. Custom controls,
++ * virtual shell items, and unsupported filters keep the normal dialog. */
++static char *native_utf8(const WCHAR *text)
++{
++    int size;
++    char *value;
++
++    if (!text) text = L"";
++    size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, NULL, 0, NULL, NULL);
++    if (!size || !(value = malloc(size))) return NULL;
++    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, value, size, NULL, NULL))
++    {
++        free(value);
++        return NULL;
++    }
++    return value;
++}
++
++static DWORD WINAPI native_panel_worker(void *args)
++{
++    return __wine_unix_spawnvp(args, TRUE);
++}
++
++static DWORD run_native_panel(char **args, HWND owner)
++{
++    HANDLE worker;
++    DWORD status = 2, wait;
++    BOOL enabled = owner && IsWindowEnabled(owner), quit = FALSE;
++    int quit_code = 0;
++    MSG message;
++
++    if (enabled) EnableWindow(owner, FALSE);
++    if ((worker = CreateThread(NULL, 0, native_panel_worker, args, 0, NULL)))
++    {
++        while ((wait = MsgWaitForMultipleObjects(1, &worker, FALSE, INFINITE, QS_ALLINPUT)) == WAIT_OBJECT_0 + 1)
++        {
++            while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
++            {
++                if (message.message == WM_QUIT)
++                {
++                    quit = TRUE;
++                    quit_code = message.wParam;
++                }
++                else
++                {
++                    TranslateMessage(&message);
++                    DispatchMessageW(&message);
++                }
++            }
++        }
++        if (wait != WAIT_OBJECT_0) WaitForSingleObject(worker, INFINITE);
++        GetExitCodeThread(worker, &status);
++        CloseHandle(worker);
++    }
++    if (enabled && IsWindow(owner)) EnableWindow(owner, TRUE);
++    if (quit) PostQuitMessage(quit_code);
++    return status;
++}
++
++static HRESULT native_panel_results(FileDialogImpl *This, const WCHAR *file)
++{
++    HRESULT hr = E_NOTIMPL;
++    HANDLE handle;
++    DWORD size, read;
++    char *buffer = NULL, *folder, *first, *end, *path, *digits;
++    WCHAR *dos;
++    UINT count = 0, i = 0;
++    unsigned long index;
++    PIDLIST_ABSOLUTE *pidls = NULL;
++    IShellItemArray *results = NULL;
++    IShellItem *selected_folder;
++
++    handle = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
++    if (handle == INVALID_HANDLE_VALUE) return E_NOTIMPL;
++    size = GetFileSize(handle, NULL);
++    if (size < 5 || size > 1024 * 1024 || !(buffer = malloc(size))) goto done;
++    if (!ReadFile(handle, buffer, size, &read, NULL) || read != size || buffer[size - 1]) goto done;
++
++    index = strtoul(buffer, &digits, 10);
++    if (digits == buffer || *digits || (This->filterspec_count ? index >= This->filterspec_count : index != 0)) goto done;
++    end = buffer + size;
++    folder = digits + 1;
++    if (folder >= end || !*folder) goto done;
++    first = folder + strlen(folder) + 1;
++    for (path = first; path < end && *path; path += strlen(path) + 1) count++;
++    if (!count || path != end || (!(This->options & FOS_ALLOWMULTISELECT) && count != 1)) goto done;
++    if (!(pidls = calloc(count, sizeof(*pidls)))) goto done;
++    for (path = first; path < end; path += strlen(path) + 1, i++)
++    {
++        DWORD attr;
++        if (!(dos = wine_get_dos_file_name(path))) goto done;
++        attr = GetFileAttributesW(dos);
++        if (attr == INVALID_FILE_ATTRIBUTES ||
++            !!(attr & FILE_ATTRIBUTE_DIRECTORY) != !!(This->options & FOS_PICKFOLDERS))
++        {
++            HeapFree(GetProcessHeap(), 0, dos);
++            goto done;
++        }
++        pidls[i] = SHSimpleIDListFromPath(dos);
++        HeapFree(GetProcessHeap(), 0, dos);
++        if (!pidls[i]) goto done;
++    }
++    if (FAILED(SHCreateShellItemArrayFromIDLists(count, (PCIDLIST_ABSOLUTE_ARRAY)pidls, &results))) goto done;
++
++    if ((dos = wine_get_dos_file_name(folder)))
++    {
++        if (SUCCEEDED(SHCreateItemFromParsingName(dos, NULL, &IID_IShellItem, (void **)&selected_folder)))
++        {
++            if (This->psi_folder) IShellItem_Release(This->psi_folder);
++            This->psi_folder = selected_folder;
++        }
++        HeapFree(GetProcessHeap(), 0, dos);
++    }
++    if (This->filterspec_count && This->filetypeindex != index)
++    {
++        This->filetypeindex = index;
++        set_current_filter(This, This->filterspecs[index].pszSpec);
++        events_OnTypeChange(This);
++    }
++    if (This->psia_results) IShellItemArray_Release(This->psia_results);
++    This->psia_results = results;
++    results = NULL;
++    if (events_OnFileOk(This) == S_OK)
++        hr = S_OK;
++    else
++    {
++        IShellItemArray_Release(This->psia_results);
++        This->psia_results = NULL;
++    }
++
++done:
++    if (results) IShellItemArray_Release(results);
++    if (pidls)
++        for (i = 0; i < count; i++) CoTaskMemFree(pidls[i]);
++    free(pidls);
++    free(buffer);
++    CloseHandle(handle);
++    return hr;
++}
++
++static HRESULT show_native_panel(FileDialogImpl *This, HWND owner)
++{
++    HRESULT hr = E_NOTIMPL;
++    WCHAR *helper = NULL, *folder = NULL, tempdir[MAX_PATH], tempfile[MAX_PATH] = {0};
++    char **args = NULL, *unix_folder = NULL, *unix_temp = NULL;
++    char options[16], filter[16];
++    DWORD length, result;
++    IShellItem *initial_folder;
++    UINT i, count = This->filterspec_count;
++    BOOL picking_folders = This->options & FOS_PICKFOLDERS;
++
++    static const DWORD supported = FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR |
++        FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST |
++        FOS_STRICTFILETYPES | FOS_DONTADDTORECENT | FOS_FORCESHOWHIDDEN | FOS_NODEREFERENCELINKS;
++    WCHAR exe[MAX_PATH], *name;
++    DWORD pid, exe_len;
++
++    exe_len = GetModuleFileNameW(NULL, exe, ARRAY_SIZE(exe));
++    if (!exe_len || exe_len >= ARRAY_SIZE(exe)) return E_NOTIMPL;
++    name = wcsrchr(exe, '\\');
++    name = name ? name + 1 : exe;
++    if (wcsicmp(name, L"X2.EXE") && wcsicmp(name, L"DXP.EXE")) return E_NOTIMPL;
++
++    /* First revision deliberately leaves Save and custom/virtual/cloud
++     * dialogs native. No event sinks: our host panel cannot deliver the
++     * complete interactive COM callback contract. */
++    if (This->dlg_type != ITEMDLG_TYPE_OPEN || !(This->options & FOS_FORCEFILESYSTEM) ||
++        (This->options & ~supported) || !list_empty(&This->events_clients) ||
++        !list_empty(&This->cctrls) || This->hmenu_opendropdown ||
++        This->custom_cancelbutton || This->custom_filenamelabel || count > 256)
++    {
++        TRACE("AD native file panel ineligible: type=%u options=%#lx event_sinks=%u custom=%u\n",
++            This->dlg_type, This->options, !list_empty(&This->events_clients), !list_empty(&This->cctrls));
++        return E_NOTIMPL;
++    }
++    if (!owner) owner = GetActiveWindow();
++    if (!owner || !IsWindow(owner) || !GetWindowThreadProcessId(owner, &pid) ||
++        pid != GetCurrentProcessId()) return E_NOTIMPL;
++
++    length = GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_HELPER", NULL, 0);
++    if (!length || !(helper = malloc(length * sizeof(*helper)))) return E_NOTIMPL;
++    if (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_HELPER", helper, length) != length - 1 ||
++        helper[0] != L'/')
++        goto done;
++    length = GetTempPathW(ARRAY_SIZE(tempdir), tempdir);
++    if (!length || length >= ARRAY_SIZE(tempdir) || !GetTempFileNameW(tempdir, L"wfp", 0, tempfile))
++        goto done;
++    if (!(unix_temp = wine_get_unix_file_name(tempfile))) goto done;
++
++    initial_folder = This->psi_setfolder ? This->psi_setfolder :
++        This->psi_folder ? This->psi_folder : This->psi_defaultfolder;
++    if (initial_folder)
++    {
++        if (FAILED(IShellItem_GetDisplayName(initial_folder, SIGDN_FILESYSPATH, &folder))) goto done;
++        if (!(unix_folder = wine_get_unix_file_name(folder))) goto done;
++    }
++    if (!(args = calloc(11 + count * 2, sizeof(*args)))) goto done;
++    snprintf(options, sizeof(options), "%lu", This->options);
++    snprintf(filter, sizeof(filter), "%u", This->filetypeindex);
++    args[0] = native_utf8(helper);
++    args[1] = strdup(unix_temp);
++    args[2] = strdup(picking_folders ? "folder" : This->dlg_type == ITEMDLG_TYPE_SAVE ? "save" : "open");
++    args[3] = strdup(options);
++    args[4] = strdup(filter);
++    args[5] = native_utf8(This->custom_title);
++    args[6] = native_utf8(This->custom_okbutton);
++    args[7] = strdup(unix_folder ? unix_folder : "");
++    args[8] = native_utf8(This->set_filename);
++    args[9] = native_utf8(This->default_ext);
++    for (i = 0; i < count; i++)
++    {
++        args[10 + i * 2] = native_utf8(This->filterspecs[i].pszName);
++        args[11 + i * 2] = native_utf8(This->filterspecs[i].pszSpec);
++    }
++    for (i = 0; i < 10 + count * 2; i++)
++        if (!args[i]) goto done;
++    TRACE("Opening opted-in AD native local file panel: options=%#lx filters=%u\n",
++        This->options, count);
++    result = run_native_panel(args, owner);
++    if (!result)
++    {
++        hr = native_panel_results(This, tempfile);
++        /* Do not open a second picker after the user completed the first. */
++        if (hr == E_NOTIMPL) hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++    }
++    else if (result == 1 || result == 3) hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
++    TRACE("macOS file panel returned %#lx\n", hr);
++
++done:
++    if (args)
++        for (i = 0; i < 10 + count * 2; i++) free(args[i]);
++    free(args);
++    if (tempfile[0]) DeleteFileW(tempfile);
++    HeapFree(GetProcessHeap(), 0, unix_folder);
++    HeapFree(GetProcessHeap(), 0, unix_temp);
++    CoTaskMemFree(folder);
++    free(helper);
++    return hr;
++}
++
++
+ static HRESULT WINAPI IFileDialog2_fnShow(IFileDialog2 *iface, HWND hwndOwner)
+ {
+     FileDialogImpl *This = impl_from_IFileDialog2(iface);
++    HRESULT hr;
+     TRACE("%p (%p)\n", iface, hwndOwner);
+ 
+     This->opendropdown_has_selection = FALSE;
+ 
+-    return create_dialog(This, hwndOwner);
++    hr = show_native_panel(This, hwndOwner);
++    return hr == E_NOTIMPL ? create_dialog(This, hwndOwner) : hr;
+ }
+ 
+ static HRESULT WINAPI IFileDialog2_fnSetFileTypes(IFileDialog2 *iface, UINT cFileTypes,

@@ -4,6 +4,7 @@
 #
 # Usage:  bash make-release.sh --version v1.0 --url BASE_URL --modules DIR
 #                             [--ad26-dxvk DIR] [--linux-modules DIR] [--linux-dxvk DIR] [--out DIR]
+#                             [--native-open-helper DIR --native-open-source WINE_11_16_TAR_XZ]
 #
 #   --version  release name, used in the asset file names
 #   --url      where the assets will be downloadable, e.g.
@@ -23,6 +24,7 @@ set -euo pipefail
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERSION="" URL="" MODULES="" OUT=""
 LINUX_MODULES="" LINUX_SOURCE_ARCHIVE="" LINUX_DXVK=""
+NATIVE_OPEN_HELPER="" NATIVE_OPEN_SOURCE="" NATIVE_OPEN_SOURCE_ASSET=""
 AD26_DXVK="${AD26_DXVK_BUILD_ROOT:-${ALTIUM_WINE_ROOT:-$HOME/AltiumWine}/build/ad26-dxvk}/output"
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -32,6 +34,8 @@ while [ $# -gt 0 ]; do
         --ad26-dxvk) AD26_DXVK="$2"; shift 2 ;;
         --linux-modules|--linux-gdiplus) LINUX_MODULES="$2"; shift 2 ;;
         --linux-dxvk) LINUX_DXVK="$2"; shift 2 ;;
+        --native-open-helper) NATIVE_OPEN_HELPER="$2"; shift 2 ;;
+        --native-open-source) NATIVE_OPEN_SOURCE="$2"; shift 2 ;;
         --out)     OUT="$2"; shift 2 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
@@ -41,6 +45,15 @@ case "$VERSION" in *[!A-Za-z0-9._-]*) echo "Version may only use letters, digits
 OUT="${OUT:-$KIT_DIR/dist/$VERSION}"
 
 MODULE_FILES="altium-gdi-copy-arm64 altium-ui-ready.exe altium-browser-launch.exe ad26-models.dll ad26-models-loader.exe winemac.so win32u.so d2d1.dll dwrite.dll winhttp.dll gdiplus.dll gdiplus-i386.dll ole32.dll ole32-i386.dll msado15.dll msado15-i386.dll d3dx9_43-i386.dll kernelbase-i386.dll d3d9-i386.dll wined3d-i386.dll wined3d.dll wow64cpu.dll user32.dll ntdll.so wineserver SHA256SUMS"
+if [ -n "$NATIVE_OPEN_HELPER" ] || [ -n "$NATIVE_OPEN_SOURCE" ] || [ -e "$MODULES/comdlg32.dll" ] || [ -L "$MODULES/comdlg32.dll" ]; then
+    . "$KIT_DIR/tools/ad-native-picker/release-payload.sh"
+    [ -n "$NATIVE_OPEN_HELPER" ] && [ -n "$NATIVE_OPEN_SOURCE" ] &&
+        ad_native_open_verify_payload "$MODULES/comdlg32.dll" "$NATIVE_OPEN_HELPER" &&
+        ad_native_open_hash_matches "$NATIVE_OPEN_SOURCE" "$ad_native_open_source_sha" &&
+        (cd "$MODULES" && shasum -a 256 comdlg32.dll | grep -Fx -f - SHA256SUMS >/dev/null) ||
+        { echo "Missing or unverified exact native Open payload/source; refusing partial package" >&2; exit 1; }
+    MODULE_FILES="${MODULE_FILES% SHA256SUMS} comdlg32.dll SHA256SUMS"
+fi
 for f in $MODULE_FILES; do
     [ -f "$MODULES/$f" ] || { echo "$MODULES/$f missing (make it with build-patched-wine.sh --export)" >&2; exit 1; }
 done
@@ -82,7 +95,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/kit"
 ( cd "$KIT_DIR" && tar -cf - --exclude ./logs --exclude ./dist --exclude ./config.local.sh \
     --exclude ./.git --exclude ./.github --exclude ./__pycache__ \
-    --exclude ./renderers/ad26-dxvk-intel --exclude ./renderers/ad26-dxvk-linux --exclude ./modules/linux-gdiplus --exclude ./modules/linux --exclude ./modules/ad26-models \
+    --exclude ./renderers/ad26-dxvk-intel --exclude ./renderers/ad26-dxvk-linux --exclude ./modules/linux-gdiplus --exclude ./modules/linux --exclude ./modules/ad26-models --exclude ./modules/ad-native-picker \
     --exclude '.DS_Store' --exclude '*.bak' --exclude '*.pyc' --exclude '*.out' \
     --exclude './tools/VaultDpiFix/bin' --exclude './tools/VaultDpiFix/obj' \
     --exclude './diagnostics/VaultCodecCheck/bin' --exclude './diagnostics/VaultCodecCheck/obj' . ) | tar -xf - -C "$STAGE/kit"
@@ -118,6 +131,16 @@ if [ -n "$LINUX_MODULES" ]; then
     LINUX_SOURCE_ARCHIVE="wine-linux-$LINUX_WINE_TAG-source.tar.gz"
     git -C "$LINUX_WINE_SOURCE" archive --format=tar.gz --prefix="wine-$LINUX_WINE_TAG/" "$LINUX_WINE_REV" \
         > "$OUT/$LINUX_SOURCE_ARCHIVE"
+fi
+if [ -n "$NATIVE_OPEN_HELPER" ]; then
+    PICKER_STAGE="$STAGE/kit/modules/ad-native-picker"
+    mkdir -p "$PICKER_STAGE"
+    cp -p "$NATIVE_OPEN_HELPER/ad-native-picker" "$PICKER_STAGE/"
+    ditto "$NATIVE_OPEN_HELPER/Altium Native File Picker.app" "$PICKER_STAGE/Altium Native File Picker.app"
+    ad_native_open_verify_helper "$PICKER_STAGE" || { echo "Staged native picker signature/hash failed" >&2; exit 1; }
+    NATIVE_OPEN_SOURCE_ASSET="wine-11.16-native-open-source.tar.xz"
+    cp "$NATIVE_OPEN_SOURCE" "$OUT/$NATIVE_OPEN_SOURCE_ASSET"
+    ad_native_open_hash_matches "$OUT/$NATIVE_OPEN_SOURCE_ASSET" "$ad_native_open_source_sha" || exit 1
 fi
 printf '%s\n' "$VERSION" > "$STAGE/kit/.release-version"
 KIT_TGZ="altium-wine-kit-$VERSION.tar.gz"
@@ -161,7 +184,7 @@ sed -e "s|^KIT_VERSION=\"dev\"\$|KIT_VERSION=\"$VERSION\"|" \
 chmod +x "$OUT/install.sh"
 bash -n "$OUT/install.sh"
 
-( cd "$OUT" && shasum -a 256 install.sh "$KIT_TGZ" "$MOD_TGZ" ${LINUX_SOURCE_ARCHIVE:+"$LINUX_SOURCE_ARCHIVE"} > SHA256SUMS )
+( cd "$OUT" && shasum -a 256 install.sh "$KIT_TGZ" "$MOD_TGZ" ${LINUX_SOURCE_ARCHIVE:+"$LINUX_SOURCE_ARCHIVE"} ${NATIVE_OPEN_SOURCE_ASSET:+"$NATIVE_OPEN_SOURCE_ASSET"} > SHA256SUMS )
 echo "Release $VERSION in $OUT:"
 ls -la "$OUT"
 echo

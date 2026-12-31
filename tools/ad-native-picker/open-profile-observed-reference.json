@@ -1,0 +1,34 @@
+{
+  "schema": "ADOpenMasks-v3",
+  "diagnostic_sha256": "92c58b8555bb1a57478525d4c0875edf6bb8a30e2094deec244532323d6de300",
+  "observations": [
+    {
+      "version": 3,
+      "options": 33554944,
+      "filters": 67,
+      "sinks": 1,
+      "custom": 0,
+      "index": 0,
+      "setfolder": 1,
+      "defaultfolder": 1,
+      "initialfolder": 1,
+      "default_present": 0,
+      "filename_present": 0,
+      "sha256": "19379dd2657e95a2aed5243d2559bd44284a6a6e94fa3b32a8dae34c7cb2f6d8"
+    },
+    {
+      "version": 3,
+      "options": 33554944,
+      "filters": 67,
+      "sinks": 1,
+      "custom": 0,
+      "index": 0,
+      "setfolder": 1,
+      "defaultfolder": 1,
+      "initialfolder": 1,
+      "default_present": 0,
+      "filename_present": 0,
+      "sha256": "19379dd2657e95a2aed5243d2559bd44284a6a6e94fa3b32a8dae34c7cb2f6d8"
+    }
+  ]
+}
