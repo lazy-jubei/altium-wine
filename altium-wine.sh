@@ -1064,7 +1064,7 @@ ad26_native_open_configure() {
     route=""
     if ad_native_open_lazy_admitted 1 "$arch" "$vendor" "$arm" "$translated"; then
         route=intel
-    elif [ "${AD26_NATIVE_OPEN_ARM_REVIEW-0}" = 1 ] && [ "$arch" = arm64 ]; then
+    elif [ "${AD26_NATIVE_OPEN_ARM_REVIEW-0}" = 1 ] && [ "$arm" = 1 ]; then
         route=arm-review
     else
         return 0

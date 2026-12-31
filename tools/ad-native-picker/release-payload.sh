@@ -52,9 +52,11 @@ ad_native_open_lazy_admitted() {
 # The published Intel policy above stays untouched. No lazy Desktop flag is
 # enabled on ARM until an independent stock fallback qualification passes.
 ad_native_open_arm_review_admitted() {
-    [ "$1" = 1 ] && [ "$2" = 1 ] && [ "$3" = arm64 ] &&
-        [ "$4" = 1 ] && [ "$5" = 0 ] && [ "$6" = Mac16,12 ] &&
-        [ "$7" = 15.8.4 ] && [ "$8" = "$ad_native_open_editor_sha" ]
+    [ "$1" = 1 ] && [ "$2" = 1 ] && [ "$4" = 1 ] &&
+        { { [ "$3" = arm64 ] && [ "$5" = 0 ]; } ||
+          { [ "$3" = x86_64 ] && [ "$5" = 1 ]; }; } &&
+        [ "$6" = Mac16,12 ] && [ "$7" = 15.8.4 ] &&
+        [ "$8" = "$ad_native_open_editor_sha" ]
 }
 ad_native_open_arm_stock_loader_sha=88c015f4db73798bfadd1b890d6f0f4d2931ef0cb2c8e7be795c765a818ddc1e
 ad_native_open_arm_ntdll_sha=54a26fd0a6db794b1980917c7a89f17f44f8be787706f58c6fecc22035fc5251

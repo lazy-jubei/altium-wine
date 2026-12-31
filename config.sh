@@ -97,7 +97,7 @@ AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT-1}"
 # Exact-profile Apple Open picker (macOS 15+, verified genuine Intel editor/payload only).
 # Default on within the verified profile; set 0 to use the Windows chooser.
 AD26_NATIVE_OPEN="${AD26_NATIVE_OPEN-1}"
-# Separate default-off review for exact Mac16,12 native ARM + Rosetta runtime.
+# Separate default-off review for exact Mac16,12 physical ARM + Rosetta runtime.
 # Requires AD26_NATIVE_OPEN=1; no ARM lazy Desktop admission.
 AD26_NATIVE_OPEN_ARM_REVIEW="${AD26_NATIVE_OPEN_ARM_REVIEW-0}"
 # Defer automatic Desktop enumeration only on admitted modern Open fallback.
