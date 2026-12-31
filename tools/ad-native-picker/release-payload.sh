@@ -47,3 +47,36 @@ ad_native_open_lazy_admitted() {
     [ "$1" = 1 ] && [ "$2" = x86_64 ] && [ "$3" = GenuineIntel ] &&
         [ "$4" != 1 ] && [ "$5" != 1 ]
 }
+
+# Separate explicitly enabled review only for the exact MacBook Air profile.
+# The published Intel policy above stays untouched. No lazy Desktop flag is
+# enabled on ARM until an independent stock fallback qualification passes.
+ad_native_open_arm_review_admitted() {
+    [ "$1" = 1 ] && [ "$2" = 1 ] && [ "$3" = arm64 ] &&
+        [ "$4" = 1 ] && [ "$5" = 0 ] && [ "$6" = Mac16,12 ] &&
+        [ "$7" = 15.8.4 ] && [ "$8" = "$ad_native_open_editor_sha" ]
+}
+ad_native_open_arm_stock_loader_sha=88c015f4db73798bfadd1b890d6f0f4d2931ef0cb2c8e7be795c765a818ddc1e
+ad_native_open_arm_ntdll_sha=54a26fd0a6db794b1980917c7a89f17f44f8be787706f58c6fecc22035fc5251
+ad_native_open_arm_signed_loader_sha=1f372b14c07b78e26b36a25e1d74f585860d6de59ead79e49290dd51d1ed000c
+ad_native_open_arm_signed_server_sha=36c8fcbf2c65b7aff803310568c02d46d849467f951eddc1da68b77657b53644
+ad_native_open_verify_arm_runtime() {
+    local editor_loader="$1" editor_argv0="$2" bin="$3" prefix="$4" helper="$5" signed_server runtime
+    [ -n "$editor_loader" ] && [ -n "$editor_argv0" ] && [ -d "$bin" ] && [ -d "$prefix" ] || return 1
+    runtime="${bin%/bin}/lib/wine/x86_64-unix"
+    signed_server="${editor_loader%/*}/wineserver"
+    [ "$editor_argv0" = "$runtime/wine" ] && [ "${editor_loader##*/}" = wine ] &&
+        [ "$(sed -n '/^#arch=/{p;q;}' "$prefix/system.reg")" = '#arch=win64' ] &&
+        ad_native_open_hash_matches "$editor_argv0" "$ad_native_open_arm_stock_loader_sha" &&
+        ad_native_open_hash_matches "$runtime/ntdll.so" "$ad_native_open_arm_ntdll_sha" &&
+        ad_native_open_hash_matches "$editor_loader" "$ad_native_open_arm_signed_loader_sha" &&
+        ad_native_open_hash_matches "$signed_server" "$ad_native_open_arm_signed_server_sha" &&
+        ad_native_open_hash_matches "$bin/wineserver" "$ad_native_open_arm_signed_server_sha" &&
+        [ -L "$bin/altium-wineserver" ] && [ "$(readlink "$bin/altium-wineserver")" = "$signed_server" ] &&
+        [ "$(/usr/bin/lipo -archs "$editor_loader" 2>/dev/null)" = x86_64 ] &&
+        [ "$(/usr/bin/lipo -archs "$signed_server" 2>/dev/null)" = x86_64 ] &&
+        /usr/bin/lipo "$helper/ad-native-picker" -verify_arch arm64 x86_64 2>/dev/null &&
+        /usr/bin/lipo "$helper/Altium Native File Picker.app/Contents/MacOS/ad-native-picker" -verify_arch arm64 x86_64 2>/dev/null &&
+        /usr/bin/codesign --verify --strict -R='identifier "local.altium-wine.altium-designer" and certificate leaf = H"25c1f34c598bb5e88893816de78e7fb382f6d8ff"' "$editor_loader" 2>/dev/null &&
+        /usr/bin/codesign --verify --strict -R='identifier "local.altium-wine.altium-designer" and certificate leaf = H"25c1f34c598bb5e88893816de78e7fb382f6d8ff"' "$signed_server" 2>/dev/null
+}
