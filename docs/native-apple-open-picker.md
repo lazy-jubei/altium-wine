@@ -60,8 +60,18 @@ compiler and stock Wine Staging donor:
 The last flag optionally rebuilds missing reviewed stock dialog objects
 and import libraries into output only. Shared source/object inputs
 unchanged. The actual reviewed PE used the same exact recipe and already
-separately compiled stock link objects. PE x86_64 exact SHA:
+separately compiled stock link objects. Actual canonical-tested PE x86_64 SHA:
 c9df233d2ed1de0564b15cfeb297e524ac568bd0112617ce78e8cdca03898ef6.
+The prerelease package uses its debug-only stripped derivative, SHA
+8971897838043d60d4ddbb8b90cdd72aeef7f8a758e22ffcfe34855ee7ed57f9.
+Only six trailing discardable DWARF sections were removed; no local absolute
+user build paths are retained. All seven runtime section headers and complete
+raw bytes, PE directories and 323 active DIR64 relocations plus targets,
+import/delay-import/export/load-config metadata and 1146 resource entries
+are exact. No runtime references into removed regions. Run llvm-strip
+--strip-debug with a separate output path, then verify-open-only-strip.py
+against the exact original and derivative; never replace the known tested
+original. Ordinary packaged launch QA for the stripped derivative pending.
 All 1146 stock resource entries identical, all 28 exports names/ordinals
 identical. Tests passed for exact digest/synthetic negative cases,
 12 malformed reference refusals, original PCB guard 21 cases and
