@@ -1,0 +1,1568 @@
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -79,11 +79,36 @@
+ 
+     - (void) sendEvent:(NSEvent*)anEvent
+     {
++        if (macdrv_visual_retention_enabled()) switch ([anEvent type])
++        {
++            case NSEventTypeKeyDown: case NSEventTypeKeyUp: case NSEventTypeFlagsChanged:
++            case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown:
++            case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp:
++            case NSEventTypeMouseMoved:
++            case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
++            case NSEventTypeScrollWheel: case NSEventTypeMagnify: case NSEventTypeRotate: case NSEventTypeSwipe:
++            case NSEventTypeGesture: case NSEventTypeBeginGesture: case NSEventTypeEndGesture:
++            case NSEventTypePressure: case NSEventTypeSmartMagnify:
++            case NSEventTypeTabletPoint: case NSEventTypeTabletProximity:
++            {
++                BOOL left = [anEvent type] == NSEventTypeLeftMouseDown || [anEvent type] == NSEventTypeLeftMouseUp;
++                NSWindow *native_window = left ? anEvent.window : nil;
++                BOOL exact_window = native_window && [native_window isKindOfClass:[WineWindow class]] &&
++                                    native_window.windowNumber == anEvent.windowNumber;
++                NSPoint location = exact_window ? anEvent.locationInWindow : NSZeroPoint;
++                macdrv_visual_continuity_input((const void *)anEvent, (unsigned int)[anEvent type],
++                    left ? [anEvent clickCount] : 0, exact_window ? [anEvent windowNumber] : 0,
++                    location.x, location.y, anEvent.timestamp, [NSEvent doubleClickInterval]);
++                break;
++            }
++            default: break;
++        }
+         if (![wineController handleEvent:anEvent])
+         {
+             [super sendEvent:anEvent];
+             [wineController didSendEvent:anEvent];
+         }
++        if (macdrv_visual_retention_enabled()) macdrv_visual_continuity_event_end((const void *)anEvent);
+     }
+ 
+     - (void) setWineController:(WineApplicationController*)newController
+@@ -2426,6 +2451,7 @@
+ 
+     - (void)applicationWillResignActive:(NSNotification *)notification
+     {
++        macdrv_cancel_visual_continuity("visual-app-deactivate");
+         [self adjustWindowLevels:NO];
+     }
+ 
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -25,6 +25,14 @@
+ #import <Metal/Metal.h>
+ #import <QuartzCore/QuartzCore.h>
+ #include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <sys/stat.h>
++#include <limits.h>
++#include <math.h>
++#include <unistd.h>
+ 
+ #import "cocoa_window.h"
+ 
+@@ -36,6 +44,137 @@
+ 
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
++
++/* Dedicated metadata-only handoff trace. The process environment is sampled
++ * once; ordinary rendering paths do not emit anything by default. */
++static pthread_once_t handoff_trace_once = PTHREAD_ONCE_INIT;
++static bool handoff_trace_enabled;
++static void init_handoff_trace(void)
++{
++    const char *value = getenv("WINE_MAC_HANDOFF_TRACE");
++    handoff_trace_enabled = value && !strcmp(value, "1");
++}
++
++bool macdrv_handoff_trace_enabled(void)
++{
++    pthread_once(&handoff_trace_once, init_handoff_trace);
++    return handoff_trace_enabled;
++}
++
++/* Additional source-review diagnostic only: the exact X2 process and
++ * explicit options are established by the native init thread. Limit the
++ * supplemental trace to 256 image submissions; no content is read. */
++static bool handoff_layer_process;
++static unsigned int handoff_layer_counter;
++static bool handoff_client_process;
++static unsigned int handoff_client_counter;
++/* Explicit independent QA safety limit. Ordinary metadata volume is
++ * neither an admission condition nor a hold duration condition. */
++#define VISUAL_CONTINUITY_REQUEST_LIMIT 32u
++static unsigned int visual_continuity_requests, visual_continuity_pattern_rejections;
++static bool handoff_layer_armed;
++static char handoff_layer_marker[PATH_MAX];
++static unsigned long long handoff_layer_next_poll;
++void macdrv_handoff_layer_set_process(bool enabled)
++{
++    const char *marker = getenv("AD26_HANDOFF_LAYER_TRACE_TRIGGER");
++    if (enabled && marker && marker[0] == '/' && strlen(marker) < sizeof(handoff_layer_marker))
++    {
++        strcpy(handoff_layer_marker, marker);
++        const char *clients = getenv("AD26_HANDOFF_CLIENT_TRACE");
++        const char *readback = getenv("WINE_MAC_GDI_READBACK");
++        const char *latch = getenv("WINE_MAC_HANDOFF_LATCH");
++        handoff_layer_process = true;
++        /* New diagnostic only in stock-like mode, never with readback/latch. */
++        handoff_client_process = clients && !strcmp(clients, "1") &&
++                                 (!readback || !atoi(readback)) && (!latch || strcmp(latch, "1"));
++    }
++}
++static bool handoff_layer_ready(void)
++{
++    if (!handoff_layer_process || !macdrv_handoff_trace_enabled()) return false;
++    if (!__atomic_load_n(&handoff_layer_armed, __ATOMIC_RELAXED))
++    {
++        struct timespec ts;
++        struct stat st;
++        unsigned long long now, next;
++        if (clock_gettime(CLOCK_MONOTONIC, &ts)) return 0;
++        now = (unsigned long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++        next = __atomic_load_n(&handoff_layer_next_poll, __ATOMIC_RELAXED);
++        if (now < next || !__atomic_compare_exchange_n(&handoff_layer_next_poll, &next, now + 100,
++                                                       false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return 0;
++        if (lstat(handoff_layer_marker, &st) || !S_ISREG(st.st_mode) ||
++            st.st_uid != getuid() || st.st_size != 0) return 0;
++        __atomic_store_n(&handoff_layer_armed, true, __ATOMIC_RELAXED);
++    }
++    return true;
++}
++static unsigned int handoff_layer_serial(void)
++{
++    unsigned int old;
++    if (!handoff_layer_ready()) return 0;
++    old = __atomic_load_n(&handoff_layer_counter, __ATOMIC_RELAXED);
++    while (old < 256)
++        if (__atomic_compare_exchange_n(&handoff_layer_counter, &old, old + 1, false,
++                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return old + 1;
++    return 0;
++}
++
++/* Independent event budget: this cannot exhaust the GDI serial budget. */
++bool macdrv_handoff_client_event(void)
++{
++    unsigned int old;
++    if (!handoff_client_process || !handoff_layer_ready()) return false;
++    old = __atomic_load_n(&handoff_client_counter, __ATOMIC_RELAXED);
++    while (old < 256)
++        if (__atomic_compare_exchange_n(&handoff_client_counter, &old, old + 1, false,
++                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return true;
++    return false;
++}
++
++static unsigned int visual_continuity_take_token(unsigned int *counter, unsigned int limit)
++{
++    unsigned int old = __atomic_load_n(counter, __ATOMIC_RELAXED);
++    while (old < limit)
++        if (__atomic_compare_exchange_n(counter, &old, old + 1, false,
++                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return old + 1;
++    return 0;
++}
++bool macdrv_visual_continuity_ready(void)
++{
++    return handoff_client_process && handoff_layer_ready() &&
++           __atomic_load_n(&visual_continuity_requests, __ATOMIC_RELAXED) < VISUAL_CONTINUITY_REQUEST_LIMIT;
++}
++unsigned int macdrv_visual_continuity_admit(void)
++{
++    unsigned int serial;
++    if (!macdrv_visual_continuity_ready()) return 0;
++    serial = visual_continuity_take_token(&visual_continuity_requests, VISUAL_CONTINUITY_REQUEST_LIMIT);
++    if (serial == VISUAL_CONTINUITY_REQUEST_LIMIT)
++        macdrv_handoff_trace("visual-continuity-cap", NULL, NULL, NULL, CGRectZero,
++                             "qa-request-cap-next-requests-refused", serial, VISUAL_CONTINUITY_REQUEST_LIMIT);
++    return serial;
++}
++bool macdrv_visual_continuity_pattern_log(void)
++{
++    unsigned int serial = visual_continuity_take_token(&visual_continuity_pattern_rejections,
++                                                       VISUAL_CONTINUITY_REQUEST_LIMIT);
++    if (serial == VISUAL_CONTINUITY_REQUEST_LIMIT)
++        macdrv_handoff_trace("visual-continuity-pattern-log-cap", NULL, NULL, NULL, CGRectZero,
++                             "pattern-rejection-log-cap-only", serial, VISUAL_CONTINUITY_REQUEST_LIMIT);
++    return serial != 0;
++}
++
++void macdrv_handoff_trace(const char *event, void *root, void *child, void *view,
++                          CGRect bounds, const char *reason, int value, int auxiliary)
++{
++    struct timespec time = {0};
++    if (!macdrv_handoff_trace_enabled()) return;
++    clock_gettime(CLOCK_REALTIME, &time);
++    fprintf(stderr, "[mac-handoff] %lld.%03ld pid=%d event=%s root=%p child=%p view=%p bounds=%.0f,%.0f,%.0f,%.0f reason=%s value=%d aux=%d\n",
++            (long long)time.tv_sec, time.tv_nsec / 1000000, getpid(), event, root, child, view,
++            bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height, reason, value, auxiliary);
++}
+ 
+ @interface NSWindow (PrivatePreventsActivation)
+ 
+@@ -417,12 +556,30 @@
+ @property (nonatomic) BOOL clientBackingReady;
+ @property (nonatomic) BOOL clientRetired;
+ @property (nonatomic) NSUInteger clientRetirement;
++@property (nonatomic) unsigned int handoffLayerSerial;
++@property (nonatomic) void *visualRetentionHwnd;
++@property (nonatomic) unsigned long long visualContinuityRequestMs;
++@property (nonatomic) unsigned long long visualContinuityHoldMs;
++@property (nonatomic) NSRect visualContinuityFrame;
++@property (nonatomic) void *visualContinuityRootHwnd;
++@property (nonatomic) unsigned long long visualOriginClickSerial;
++@property (nonatomic) unsigned int visualSafeReorders;
++@property (nonatomic) unsigned int visualHiddenPeerReorders;
+ 
+ - (BOOL)retireClientView:(WineContentView *)view;
++- (BOOL)retireVisualClientView:(WineContentView *)view requestMs:(unsigned long long)request;
++- (void)finishVisualRetentions:(const char *)reason;
++- (BOOL)hasVisualContinuityHold;
++- (void)visualContinuityHiddenPeerReorder:(WineContentView *)peer;
++- (BOOL)visualContinuityInput:(unsigned int)type clickCount:(long)click_count
++                  pairedSerial:(unsigned long long)serial stage:(unsigned int)stage
++                   windowNumber:(long)window_number x:(double)x y:(double)y
++                             now:(unsigned long long)now failure:(const char *)failure;
++- (BOOL)hasVisualContinuityOriginSerial:(unsigned long long)serial;
+ - (BOOL)removeRetiredClient:(WineContentView *)view;
+ - (void)watchClientReplacement:(WineContentView *)view;
+ - (void)noteOpaqueClientPaint:(CGRect)rect;
+-- (void)finishRetiredClient:(WineContentView *)view;
++- (void)finishRetiredClient:(WineContentView *)view reason:(const char *)reason;
+ - (void)commitClientBacking;
+ - (void)ad26NoteTileDirty:(CGRect)dirty;
+ - (void)ad26DropTiles;
+@@ -530,6 +687,273 @@
+ 
+ static void watch_next_client_presentation(WineContentView *view, void (^notification)(void));
+ 
++static void trace_client_view(const char *event, WineContentView *view, const char *reason, int value, int auxiliary)
++{
++    if (!macdrv_handoff_trace_enabled() || !view) return;
++    WineWindow *window = (WineWindow *)view.window;
++    void *hwnd = [window isKindOfClass:[WineWindow class]] ? window.hwnd : NULL;
++    macdrv_handoff_trace(event, hwnd, NULL, view, NSRectToCGRect(view.frame), reason, value, auxiliary);
++}
++
++
++/* Only send private retirement selector to actual WineContentView;
++ * default-off callers do not touch view properties at all. */
++static void finish_visual_retention_for_view(NSView *view, const char *reason)
++{
++    if (macdrv_visual_retention_enabled() && [view isKindOfClass:[WineContentView class]])
++        [(WineContentView *)view finishVisualRetentions:reason];
++}
++
++/* Application event path catches captured/consumed input before the
++ * normal Wine controller handles it. Only this exact process's held
++ * visual clients are affected, never any other app or native input. */
++/* Exact app-local origin sequence, no text/keycodes, no global hooks.
++ * Coordinates are transient input-location proof only; never printed.
++ * Require down1 -> up1 -> down2 -> up2, same native WineWindow, small
++ * click tolerance, event and arrival times inside system double-click
++ * interval, no intervening input. No guessed double-down exception. */
++enum visual_click_stage
++{
++    VISUAL_CLICK_NONE, VISUAL_CLICK_FIRST_DOWN, VISUAL_CLICK_FIRST_UP,
++    VISUAL_CLICK_SECOND_DOWN, VISUAL_CLICK_FINISHED
++};
++struct visual_click_sequence
++{
++    unsigned long long serial, first_ms, last_ms;
++    unsigned int stage;
++    long window;
++    double first_x, first_y, last_x, last_y, first_time, last_time, interval;
++};
++static struct visual_click_sequence visual_click;
++static unsigned long long visual_click_serial;
++static const void *visual_app_event_identity, *visual_allowed_event_identity;
++static unsigned long long visual_allowed_serial;
++static long visual_allowed_window;
++static unsigned long long visual_continuity_now_ms(void);
++
++static bool visual_click_location_near(double x0, double y0, double x, double y)
++{
++    double dx = x - x0, dy = y - y0;
++    return isfinite(dx) && isfinite(dy) && dx*dx + dy*dy <= 4.0; /* 2 Cocoa points */
++}
++static bool visual_click_valid_start(long window, double x, double y,
++                                     double event_time, double interval, unsigned long long now)
++{
++    return window > 0 && isfinite(x) && isfinite(y) && isfinite(event_time) && event_time > 0 &&
++           isfinite(interval) && interval > 0 && now != 0;
++}
++static unsigned int visual_click_next_stage(const struct visual_click_sequence *c,
++                                             unsigned int type, long click_count, long window,
++                                             double x, double y, double event_time,
++                                             double interval, unsigned long long now)
++{
++    double limit = fmin(c->interval, interval);
++    if (!c->serial || !visual_click_valid_start(window, x, y, event_time, interval, now) ||
++        !isfinite(limit) || limit <= 0 || window != c->window ||
++        !visual_click_location_near(c->first_x, c->first_y, x, y) ||
++        event_time < c->last_time || event_time < c->first_time ||
++        event_time - c->first_time > limit || now < c->last_ms || now < c->first_ms ||
++        (double)(now - c->first_ms) > limit * 1000.0)
++        return VISUAL_CLICK_NONE;
++    if (c->stage == VISUAL_CLICK_FIRST_DOWN && type == NSEventTypeLeftMouseUp && click_count == 1)
++        return VISUAL_CLICK_FIRST_UP;
++    if (c->stage == VISUAL_CLICK_FIRST_UP && type == NSEventTypeLeftMouseDown && click_count == 2)
++        return VISUAL_CLICK_SECOND_DOWN;
++    if (c->stage == VISUAL_CLICK_SECOND_DOWN && type == NSEventTypeLeftMouseUp && click_count == 2)
++        return VISUAL_CLICK_FINISHED;
++    return VISUAL_CLICK_NONE;
++}
++/* Refuse the held canvas and expanded 4-point border. Conversion from
++ * window to root view coordinates occurs before this pure predicate. */
++static const char *visual_click_pair_failure(const struct visual_click_sequence *c, unsigned int type,
++                                            long click_count, long window, double x, double y)
++{
++    if ((type != NSEventTypeLeftMouseDown || click_count != 2) &&
++        (type != NSEventTypeLeftMouseUp || (click_count != 1 && click_count != 2)))
++        return NULL;
++    if (!c->serial) return "origin-prefix-missing";
++    if (window <= 0 || window != c->window) return "origin-native-window-mismatch";
++    if (!visual_click_location_near(c->first_x, c->first_y, x, y)) return "origin-click-tolerance";
++    if ((type == NSEventTypeLeftMouseDown && c->stage != VISUAL_CLICK_FIRST_UP) ||
++        (type == NSEventTypeLeftMouseUp && c->stage != (click_count == 1 ? VISUAL_CLICK_FIRST_DOWN : VISUAL_CLICK_SECOND_DOWN)))
++        return "origin-stage-mismatch";
++    return "origin-timing-or-invalid";
++}
++static bool visual_click_outside_bounds(double x, double y, double bx, double by, double bw, double bh)
++{
++    return isfinite(x) && isfinite(y) && isfinite(bx) && isfinite(by) &&
++           isfinite(bw) && isfinite(bh) && bw > 0 && bh > 0 &&
++           (x < bx - 4.0 || y < by - 4.0 || x > bx + bw + 4.0 || y > by + bh + 4.0);
++}
++static bool visual_click_hold_in_deadline(unsigned long long request, unsigned long long now)
++{
++    return request && now >= request && now - request < 140;
++}
++static bool visual_click_origin_age(const struct visual_click_sequence *c, unsigned long long now)
++{
++    return c->serial && c->stage >= VISUAL_CLICK_FIRST_DOWN && c->stage <= VISUAL_CLICK_SECOND_DOWN &&
++           c->first_ms && now >= c->first_ms && now - c->first_ms < 140 &&
++           (double)(now - c->first_ms) <= c->interval * 1000.0;
++}
++static bool visual_click_outside_canvas(WineContentView *root, NSRect canvas, double x, double y)
++{
++    if (!root.window || !isfinite(x) || !isfinite(y)) return false;
++    NSPoint p = [root convertPoint:NSMakePoint(x, y) fromView:nil];
++    return visual_click_outside_bounds(p.x, p.y, canvas.origin.x, canvas.origin.y,
++                                      canvas.size.width, canvas.size.height);
++}
++static void visual_click_reset(void)
++{
++    memset(&visual_click, 0, sizeof(visual_click));
++}
++void macdrv_cancel_visual_continuity(const char *reason)
++{
++    if (!macdrv_visual_retention_enabled()) return;
++    visual_click_reset();
++    visual_app_event_identity = visual_allowed_event_identity = NULL;
++    visual_allowed_serial = 0;
++    visual_allowed_window = 0;
++    for (NSWindow *window in [NSApp windows])
++        if ([window isKindOfClass:[WineWindow class]])
++            finish_visual_retention_for_view(window.contentView, reason);
++}
++void macdrv_visual_continuity_input(const void *event_identity, unsigned int type, long click_count,
++                                   long window_number, double x, double y,
++                                   double event_time, double interval)
++{
++    unsigned long long now, paired = 0;
++    unsigned int stage;
++    const char *failure = NULL;
++    if (!macdrv_visual_retention_enabled()) return;
++    visual_app_event_identity = event_identity;
++    visual_allowed_event_identity = NULL;
++    visual_allowed_serial = 0;
++    visual_allowed_window = 0;
++    now = visual_continuity_now_ms();
++    stage = event_identity ? visual_click_next_stage(&visual_click, type, click_count, window_number,
++                                                      x, y, event_time, interval, now) : VISUAL_CLICK_NONE;
++    if (stage) paired = visual_click.serial;
++    else failure = visual_click_pair_failure(&visual_click, type, click_count, window_number, x, y);
++    for (NSWindow *window in [NSApp windows])
++        if ([window isKindOfClass:[WineWindow class]] &&
++            [window.contentView isKindOfClass:[WineContentView class]])
++        {
++            BOOL kept = [(WineContentView *)window.contentView visualContinuityInput:type
++                clickCount:click_count pairedSerial:paired stage:stage
++                windowNumber:window_number x:x y:y now:now failure:failure];
++            if (kept && event_identity && window.windowNumber == window_number)
++            {
++                visual_allowed_event_identity = event_identity;
++                visual_allowed_serial = paired;
++                visual_allowed_window = window_number;
++            }
++        }
++    if (stage && stage != VISUAL_CLICK_FINISHED)
++    {
++        visual_click.stage = stage;
++        visual_click.last_x = x;
++        visual_click.last_y = y;
++        visual_click.last_time = event_time;
++        visual_click.last_ms = now;
++        visual_click.interval = fmin(visual_click.interval, interval);
++    }
++    else
++    {
++        visual_click_reset();
++        if (event_identity && type == NSEventTypeLeftMouseDown && click_count == 1 &&
++            visual_click_valid_start(window_number, x, y, event_time, interval, now))
++        {
++            if (++visual_click_serial == 0) ++visual_click_serial;
++            visual_click = (struct visual_click_sequence){
++                visual_click_serial, now, now, VISUAL_CLICK_FIRST_DOWN, window_number,
++                x, y, x, y, event_time, event_time, interval
++            };
++        }
++    }
++}
++void macdrv_visual_continuity_event_end(const void *event_identity)
++{
++    if (visual_app_event_identity != event_identity) return;
++    visual_app_event_identity = visual_allowed_event_identity = NULL;
++    visual_allowed_serial = 0;
++    visual_allowed_window = 0;
++}
++static bool visual_continuity_forwarded_pair(NSEvent *event, WineWindow *window)
++{
++    return (const void *)event == visual_allowed_event_identity && visual_allowed_serial &&
++           window.windowNumber == visual_allowed_window &&
++           [window.contentView isKindOfClass:[WineContentView class]] &&
++           [(WineContentView *)window.contentView hasVisualContinuityOriginSerial:visual_allowed_serial];
++}
++
++/* One monotonic clock for native hide request, actual hold, actual
++ * release. A delayed main queue must not restart the 140ms deadline. */
++static unsigned long long visual_continuity_now_ms(void)
++{
++    struct timespec ts;
++    if (clock_gettime(CLOCK_MONOTONIC, &ts)) return 0;
++    return (unsigned long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++static int visual_continuity_delta(unsigned long long begin, unsigned long long end)
++{
++    if (!begin || end < begin) return -1;
++    return end - begin > INT_MAX ? INT_MAX : (int)(end - begin);
++}
++static unsigned int visual_continuity_reorder_increment(unsigned int count)
++{
++    return count == INT_MAX ? INT_MAX : count + 1;
++}
++static void trace_visual_continuity_release(WineContentView *view, const char *reason)
++{
++    unsigned long long request = view.visualContinuityRequestMs, hold = view.visualContinuityHoldMs;
++    unsigned long long now;
++    if (!request || !hold) return;
++    now = visual_continuity_now_ms(); /* capture actual release before logging */
++    trace_client_view("visual-continuity-reorder-summary", view, reason,
++                      view.visualSafeReorders, view.visualHiddenPeerReorders);
++    view.visualSafeReorders = view.visualHiddenPeerReorders = 0;
++    view.visualContinuityRequestMs = view.visualContinuityHoldMs = 0;
++    view.visualOriginClickSerial = 0;
++    view.visualContinuityFrame = NSZeroRect;
++    view.visualContinuityRootHwnd = NULL;
++    /* Exactly one release pair per admitted, bounded hold, even if the
++     * diagnostic event budget was reached after admission. */
++    trace_client_view("visual-continuity-released", view, reason,
++                      [view isHidden], [view isHiddenOrHasHiddenAncestor]);
++    trace_client_view("visual-continuity-release-latency", view, reason,
++                      visual_continuity_delta(request, now), visual_continuity_delta(hold, now));
++}
++
++/* Last-resort destruction accounting, not a normal hidden-state
++ * assignment. Do not traverse a deallocating root or change layers here.
++ * Record actual held flag and direct hidden before dropping references. */
++static void trace_visual_continuity_destroyed(WineContentView *view, const char *reason)
++{
++    unsigned long long request = view.visualContinuityRequestMs, hold = view.visualContinuityHoldMs;
++    unsigned long long now;
++    CGRect bounds;
++    if (!request || !hold) return;
++    now = visual_continuity_now_ms();
++    bounds = NSRectToCGRect(view.visualContinuityFrame);
++    macdrv_handoff_trace("visual-continuity-destroyed", view.visualContinuityRootHwnd,
++                         view.visualRetentionHwnd, view, bounds, reason,
++                         view.clientRetired, view.isHidden);
++    macdrv_handoff_trace("visual-continuity-reorder-summary", view.visualContinuityRootHwnd,
++                         NULL, view, bounds, reason, view.visualSafeReorders, view.visualHiddenPeerReorders);
++    macdrv_handoff_trace("visual-continuity-release-latency", view.visualContinuityRootHwnd,
++                         NULL, view, bounds, reason, visual_continuity_delta(request, now),
++                         visual_continuity_delta(hold, now));
++    view.visualContinuityRequestMs = view.visualContinuityHoldMs = 0;
++    view.visualOriginClickSerial = 0;
++    view.visualContinuityFrame = NSZeroRect;
++    view.visualContinuityRootHwnd = NULL;
++    view.visualSafeReorders = view.visualHiddenPeerReorders = 0;
++    /* Only destruction fallback, after accounting state. Root is
++     * being removed; do not leave an orphan noninteractive flag. */
++    view.clientRetired = NO;
++    view.clientBackingReady = NO;
++}
++
+ @implementation WineContentView
+ 
+     - (WineMetalView*) metalViewForReadback { return _metalView; }
+@@ -558,6 +982,12 @@
+         [glContexts release];
+         [pendingGlContexts release];
+         [_caLayerHosts release];
++        if (macdrv_visual_retention_enabled())
++        {
++            for (WineContentView *previous in retiredClients)
++                trace_visual_continuity_destroyed(previous, "visual-root-dealloc");
++            trace_visual_continuity_destroyed(self, "visual-held-view-dealloc");
++        }
+         [retiredClients release];
+         CGImageRelease(colorImage);
+         CGImageRelease(shapeImage);
+@@ -781,6 +1211,12 @@
+                 layer.position = surfaceRect.origin;
+                 layer.contents = (id)image;
+             }
++            if (self.handoffLayerSerial)
++            {
++                macdrv_handoff_trace("gdi-layer-assigned-seq", window.hwnd, NULL, self, imageRect,
++                                     "image-crop-native-pixels", self.handoffLayerSerial, 0);
++                self.handoffLayerSerial = 0;
++            }
+             [self commitClientBacking];
+             macdrv_altium_pan_draw(self);
+             CFRelease(image);
+@@ -812,8 +1248,13 @@
+     - (BOOL)retireClientView:(WineContentView *)view
+     {
+         if (view.superview != self || view.hidden || !view.metalViewForReadback || NSIsEmptyRect(view.frame))
++        {
++            if (macdrv_handoff_trace_enabled())
++                trace_client_view("retire-reject", view, view.superview != self ? "wrong-superview" :
++                                  view.hidden ? "already-hidden" : !view.metalViewForReadback ? "no-metal" : "empty-frame", 0, 0);
+             return NO;
+-        if (view.clientRetired) return YES;
++        }
++        if (view.clientRetired) { trace_client_view("retire-keep", view, "already-retired", 1, 0); return YES; }
+ 
+         /* Inactive Win32 editor branches can already have empty bounds.
+          * The native compositor retains their last actual viewport, so use
+@@ -829,16 +1270,19 @@
+                 (NSContainsRect(outgoing, incoming) || NSContainsRect(incoming, outgoing)))
+             {
+                 sharesViewport = YES;
++                trace_client_view("retire-peer", (WineContentView *)child, "matching-viewport", 1, (int)retiredClients.count);
+                 break;
+             }
+         }
+-        if (!sharesViewport) return NO;
++        if (!sharesViewport) { trace_client_view("retire-reject", view, "no-matching-peer", 0, 0); return NO; }
+ 
+         if (!retiredClients) retiredClients = [[NSMutableArray alloc] init];
+         WineContentView *latest = retiredClients.lastObject;
+         [retiredClients addObject:view];
+         view.clientRetired = YES;
+         view.clientBackingReady = NO;
++        trace_client_view("retire-hold", view, "matching-viewport", (int)retiredClients.count, 750);
++        trace_client_view("retire-root", self, "root-content-bounds", (int)retiredClients.count, 0);
+ 
+         /* Keep the latest fallback above earlier canvases and below live views. */
+         if (latest)
+@@ -852,11 +1296,188 @@
+         __weak WineContentView *weakRoot = self, *weakView = view;
+         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 750 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+             WineContentView *root = [weakRoot retain], *previous = [weakView retain];
+-            if (previous.clientRetirement == retirement) [root finishRetiredClient:previous];
++            if (previous.clientRetirement == retirement) [root finishRetiredClient:previous reason:"timeout"];
+             [previous release];
+             [root release];
+         });
+         return YES;
++    }
++
++    /* Stock-like visual-only hold. Existing Win32 hidden state already
++     * committed; never leave the old Cocoa view interactive. At most one
++     * held view, one already-known peer, no first/new editor guess. */
++    - (BOOL)retireVisualClientView:(WineContentView *)view requestMs:(unsigned long long)request
++    {
++        WineWindow *window = (WineWindow *)self.window;
++        WineContentView *peer = nil;
++        NSRect outgoing = view.frame;
++        const char *rejection = NULL;
++        unsigned long long now = visual_continuity_now_ms();
++        unsigned int remaining;
++        dispatch_time_t deadline;
++        if (!macdrv_visual_retention_enabled()) return NO;
++        if (!request || now < request || now - request >= 140)
++            rejection = "deadline-before-hold";
++        else if (!window || window.closing || !window.visible || !window.keyWindow || ![NSApp isActive])
++            rejection = "root-not-active-visible";
++        else if (self.isHiddenOrHasHiddenAncestor || view.superview != self)
++            rejection = "root-or-superview-mismatch";
++        else if (view.hidden || view.clientRetired || !view.visualRetentionHwnd)
++            rejection = "old-view-state";
++        else if (!view.metalViewForReadback || outgoing.size.width < 512 ||
++                 outgoing.size.height < 384 || !NSContainsRect(self.bounds, outgoing))
++            rejection = "not-large-metal-canvas";
++        if (rejection)
++        {
++            trace_client_view("visual-continuity-reject", view, rejection, 0, 0);
++            return NO;
++        }
++        for (NSView *child in self.subviews)
++        {
++            if (child == view || ![child isKindOfClass:[WineContentView class]]) continue;
++            WineContentView *candidate = (WineContentView *)child;
++            if (!candidate.visualRetentionHwnd || candidate.visualRetentionHwnd == view.visualRetentionHwnd ||
++                !candidate.hidden ||
++                candidate.clientRetired || !candidate.metalViewForReadback ||
++                !NSEqualRects(candidate.frame, outgoing)) continue;
++            if (peer)
++            {
++                trace_client_view("visual-continuity-reject", view, "ambiguous-warm-context", 0, 0);
++                return NO;
++            }
++            peer = candidate;
++        }
++        /* Existence of one known same-frame hidden peer limits this to
++         * an established warm editor context, NOT an inferred target. */
++        if (!peer)
++        {
++            trace_client_view("visual-continuity-reject", view, "no-known-warm-peer", 0, 0);
++            return NO;
++        }
++        /* Recheck after enumerating peers; never start a late hold. */
++        now = visual_continuity_now_ms();
++        if (!request || now < request || now - request >= 140)
++        {
++            trace_client_view("visual-continuity-reject", view, "deadline-before-hold", 0, 0);
++            return NO;
++        }
++        remaining = 140 - (unsigned int)(now - request);
++        /* Establish the absolute dispatch deadline immediately, before
++         * visual installation and logging. Later scheduling cannot
++         * restart the timeout. */
++        deadline = dispatch_time(DISPATCH_TIME_NOW, (uint64_t)remaining * NSEC_PER_MSEC);
++        [self finishVisualRetentions:"replace-existing-hold"];
++        if (!retiredClients) retiredClients = [[NSMutableArray alloc] init];
++        [retiredClients addObject:view];
++        view.clientRetired = YES; /* existing hitTest returns nil */
++        view.clientBackingReady = NO;
++        view.visualContinuityRequestMs = request;
++        view.visualContinuityHoldMs = now;
++        view.visualSafeReorders = view.visualHiddenPeerReorders = 0;
++        view.visualContinuityFrame = outgoing;
++        view.visualContinuityRootHwnd = window.hwnd;
++        /* Only associate a complete tracked origin prefix in same root,
++         * still within its time limit and outside canvas/border. */
++        view.visualOriginClickSerial = visual_click_origin_age(&visual_click, now) &&
++            visual_click.window == window.windowNumber &&
++            visual_click_outside_canvas(self, outgoing, visual_click.first_x, visual_click.first_y) &&
++            visual_click_outside_canvas(self, outgoing, visual_click.last_x, visual_click.last_y) ?
++            visual_click.serial : 0;
++        /* Keep prior clipping and sit below every live sibling. */
++        [self addSubview:view positioned:NSWindowBelow relativeTo:nil];
++        trace_client_view("visual-continuity-hold", view, "verified-binder-hidden-warm-context",
++                          ![view isHiddenOrHasHiddenAncestor], remaining);
++        trace_client_view("visual-continuity-hold-latency", view, "old-hide-request-to-actual-hold",
++                          visual_continuity_delta(request, now), 140);
++        NSUInteger retirement = ++view.clientRetirement;
++        __weak WineContentView *weakRoot = self, *weakView = view;
++        /* One deadline measured from native hide request, not reset at
++         * main assignment; main-thread stalls still affect actual release. */
++        dispatch_after(deadline, dispatch_get_main_queue(), ^{
++            WineContentView *root = [weakRoot retain], *previous = [weakView retain];
++            if (previous && previous.clientRetirement == retirement)
++                [root finishRetiredClient:previous reason:"visual-timeout"];
++            [previous release];
++            [root release];
++        });
++        return YES;
++    }
++
++    - (BOOL)hasVisualContinuityHold
++    {
++        return macdrv_visual_retention_enabled() && retiredClients.count != 0;
++    }
++
++    - (void)visualContinuityHiddenPeerReorder:(WineContentView *)peer
++    {
++        if (![self hasVisualContinuityHold]) return;
++        for (WineContentView *previous in retiredClients)
++        {
++            previous.visualHiddenPeerReorders =
++                visual_continuity_reorder_increment(previous.visualHiddenPeerReorders);
++            if (previous.visualHiddenPeerReorders == 1)
++                trace_client_view("visual-continuity-reorder", peer, "hidden-peer-normal-order-first", 1, 1);
++        }
++    }
++
++    - (BOOL)hasVisualContinuityOriginSerial:(unsigned long long)serial
++    {
++        if (!serial || ![self hasVisualContinuityHold]) return NO;
++        for (WineContentView *previous in retiredClients)
++            if (previous.visualOriginClickSerial == serial &&
++                visual_click_hold_in_deadline(previous.visualContinuityRequestMs, visual_continuity_now_ms()))
++                return YES;
++        return NO;
++    }
++
++    - (BOOL)visualContinuityInput:(unsigned int)type clickCount:(long)click_count
++                      pairedSerial:(unsigned long long)serial stage:(unsigned int)stage
++                       windowNumber:(long)window_number x:(double)x y:(double)y
++                                 now:(unsigned long long)now failure:(const char *)failure
++    {
++        BOOL kept = NO;
++        if (![self hasVisualContinuityHold]) return NO;
++        for (WineContentView *previous in [[retiredClients copy] autorelease])
++        {
++            BOOL paired = serial && previous.visualOriginClickSerial == serial &&
++                stage >= VISUAL_CLICK_FIRST_UP && stage <= VISUAL_CLICK_FINISHED &&
++                self.window && self.window.windowNumber == window_number &&
++                visual_click_hold_in_deadline(previous.visualContinuityRequestMs, now) &&
++                visual_click_outside_canvas(self, previous.visualContinuityFrame, x, y);
++            const char *reason = "subsequent-input-cancel";
++            if (!paired && serial)
++            {
++                if (previous.visualOriginClickSerial != serial) failure = "held-origin-token-unverified";
++                else if (!self.window || self.window.windowNumber != window_number) failure = "held-root-window-mismatch";
++                else if (!visual_click_hold_in_deadline(previous.visualContinuityRequestMs, now)) failure = "held-deadline";
++                else failure = "held-canvas-or-border";
++            }
++            if (paired)
++            {
++                kept = YES;
++                reason = stage == VISUAL_CLICK_FIRST_UP ? "paired-origin-first-up" :
++                         stage == VISUAL_CLICK_SECOND_DOWN ? "paired-origin-second-down" :
++                         "paired-origin-second-up";
++            }
++            /* Completed pair has no future exception. Normal controller
++             * dispatch always runs, including proven paired event. */
++            if (!paired || stage == VISUAL_CLICK_FINISHED)
++                previous.visualOriginClickSerial = 0;
++            trace_client_view("visual-continuity-input", previous, reason, type, (int)click_count);
++            if (!paired)
++            {
++                if (failure) trace_client_view("visual-continuity-pair-reject", previous, failure, type, (int)click_count);
++                [self finishRetiredClient:previous reason:"visual-next-app-input"];
++            }
++        }
++        return kept;
++    }
++
++    - (void)finishVisualRetentions:(const char *)reason
++    {
++        if (![self hasVisualContinuityHold]) return;
++        for (WineContentView *previous in [[retiredClients copy] autorelease])
++            [self finishRetiredClient:previous reason:reason];
+     }
+ 
+     - (BOOL)removeRetiredClient:(WineContentView *)view
+@@ -868,22 +1489,26 @@
+         return YES;
+     }
+ 
+-    - (void)finishRetiredClient:(WineContentView *)view
++    - (void)finishRetiredClient:(WineContentView *)view reason:(const char *)reason
+     {
+         if (!view.clientRetired || ![self removeRetiredClient:view]) return;
++        trace_client_view("retire-release", view, reason, (int)retiredClients.count, 0);
+         [view setHidden:YES];
++        if (macdrv_visual_retention_enabled()) trace_visual_continuity_release(view, reason);
+     }
+ 
+     - (void)watchClientReplacement:(WineContentView *)view
+     {
+         if (!retiredClients.count || view.superview != self) return;
++        trace_client_view("replacement-watch", view, "new-visible-view", (int)retiredClients.count, 0);
+         __weak WineContentView *weakRoot = self, *weakView = view;
+         watch_next_client_presentation(view, ^{
+             WineContentView *root = [weakRoot retain], *replacement = [weakView retain];
++            trace_client_view("replacement-present", replacement, "readback-presentation", 1, 0);
+             if (root && replacement.superview == root && !replacement.hidden && !replacement.clientRetired)
+                 for (WineContentView *previous in [[root->retiredClients copy] autorelease])
+                     if (CGRectContainsRect(NSRectToCGRect(replacement.frame), NSRectToCGRect(previous.frame)))
+-                        [root finishRetiredClient:previous];
++                        [root finishRetiredClient:previous reason:"replacement-covered-present"];
+             [replacement release];
+             [root release];
+         });
+@@ -893,14 +1518,18 @@
+     {
+         if (CGRectIsEmpty(rect)) return;
+         for (WineContentView *previous in retiredClients)
+-            if (CGRectContainsRect(rect, NSRectToCGRect(previous.frame))) previous.clientBackingReady = YES;
++            if (CGRectContainsRect(rect, NSRectToCGRect(previous.frame)))
++            {
++                previous.clientBackingReady = YES;
++                trace_client_view("retire-gdi-covered", previous, "opaque-paint", 1, 0);
++            }
+     }
+ 
+     - (void)commitClientBacking
+     {
+         if (!retiredClients.count) return;
+         for (WineContentView *previous in [[retiredClients copy] autorelease])
+-            if (previous.clientBackingReady) [self finishRetiredClient:previous];
++            if (previous.clientBackingReady) [self finishRetiredClient:previous reason:"opaque-gdi-commit"];
+     }
+ 
+     - (void) setSurfaceRect:(CGRect)rect
+@@ -1376,7 +2005,11 @@
+ {
+     CAMetalLayer *layer = (CAMetalLayer *)view.metalViewForReadback.layer;
+     if ([layer isKindOfClass:[WineGDIReadbackLayer class]])
++    {
++        trace_client_view("replacement-hook", view, "readback-layer", 1, 0);
+         [(WineGDIReadbackLayer *)layer notifyHandoffPresentation:notification];
++    }
++    else trace_client_view("replacement-hook", view, "no-readback-layer", 0, 0);
+ }
+ 
+ @implementation WineMetalView
+@@ -2310,6 +2943,7 @@
+         BOOL wasVisible = [self isVisible];
+         BOOL wasOnActiveSpace = [self isOnActiveSpace];
+ 
++        finish_visual_retention_for_view(self.contentView, "visual-window-order-out");
+         [self endWindowDragging];
+         [controller windowWillOrderOut:self];
+ 
+@@ -3025,6 +3659,20 @@
+     - (void) sendEvent:(NSEvent*)event
+     {
+         NSEventType type = event.type;
++        /* A subsequent interaction must never see a retained previous
++         * canvas as interactive. Retire its visual before normal dispatch;
++         * do not swallow, retarget or synthesize any native input. */
++        if (macdrv_visual_retention_enabled() && !visual_continuity_forwarded_pair(event, self)) switch (type)
++        {
++            case NSEventTypeKeyDown:
++            case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown:
++            case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
++            case NSEventTypeScrollWheel: case NSEventTypeMagnify: case NSEventTypeRotate: case NSEventTypeSwipe:
++                if (visual_app_event_identity != (const void *)event) visual_click_reset();
++                finish_visual_retention_for_view(self.contentView, "visual-next-input");
++                break;
++            default: break;
++        }
+ 
+         /* NSWindow consumes certain key-down events as part of Cocoa's keyboard
+            interface control.  For example, Control-Tab switches focus among
+@@ -3526,6 +4174,7 @@
+ 
+     - (void)windowDidMiniaturize:(NSNotification *)notification
+     {
++        finish_visual_retention_for_view(self.contentView, "visual-window-miniaturize");
+         macdrv_event* event;
+         macdrv_ad26_gdi_tile_cancel_view(self.contentView, true);
+ 
+@@ -3549,6 +4198,7 @@
+         macdrv_event* event;
+         macdrv_ad26_gdi_tile_cancel_view(self.contentView, true);
+ 
++        finish_visual_retention_for_view(self.contentView, "visual-resign-key");
+         if (causing_becomeKeyWindow) return;
+ 
+         event = macdrv_create_event(WINDOW_LOST_FOCUS, self);
+@@ -3560,6 +4210,7 @@
+     {
+         NSRect frame = self.wine_fractionalFrame;
+ 
++        finish_visual_retention_for_view(self.contentView, "visual-window-geometry");
+         if ([self inLiveResize])
+         {
+             if (NSMinX(frame) != NSMinX(frameAtResizeStart))
+@@ -3623,6 +4274,7 @@
+     {
+         WineWindow* child;
+ 
++        finish_visual_retention_for_view(self.contentView, "visual-window-close");
+         if (fakingClose) return;
+         macdrv_ad26_gdi_tile_cancel_view(self.contentView, false);
+         if (latentParentWindow)
+@@ -3897,6 +4549,7 @@
+ 
+     OnMainThread(^{
+         window.closing = TRUE;
++        finish_visual_retention_for_view(window.contentView, "visual-window-destroy");
+         [window doOrderOut];
+         [window close];
+     });
+@@ -4077,14 +4730,29 @@
+ {
+     WineWindow* window = (WineWindow*)w;
+     struct macdrv_altium_pan_frame pan_frame = *frame;
+-
++    unsigned int trace_serial = 0;
++
++    if (rect.size.width >= 512 && rect.size.height >= 384)
++        trace_serial = handoff_layer_serial();
++    if (trace_serial)
++        macdrv_handoff_trace("gdi-enqueue-seq", NULL, NULL, w, dirty,
++                             "native-pixels", trace_serial, 0);
+     CGImageRetain(image);
+ 
+     OnMainThreadAsync(^{
+         WineContentView *view = [window contentView];
+ 
++        if (macdrv_handoff_trace_enabled() && rect.size.width >= 512 && rect.size.height >= 384)
++        {
++            macdrv_handoff_trace("gdi-main-submit", window.hwnd, NULL, view, dirty, "win-dirty", 0, 0);
++            macdrv_handoff_trace("gdi-main-opaque", window.hwnd, NULL, view, paint, "win-opaque", 0, 0);
++        }
+         [view setColorImage:image];
+         if (macdrv_ad26_gdi_tile_process_enabled()) [view ad26NoteTileDirty:cgrect_mac_from_win(dirty)];
++        view.handoffLayerSerial = trace_serial;
++        if (trace_serial)
++            macdrv_handoff_trace("gdi-main-seq", window.hwnd, NULL, view, dirty,
++                                 "native-pixels", trace_serial, 0);
+         [view noteOpaqueClientPaint:cgrect_mac_from_win(paint)];
+         macdrv_altium_pan_set_frame(view, &pan_frame);
+         [view setSurfaceRect:cgrect_mac_from_win(rect)];
+@@ -4294,7 +4962,24 @@
+         [nc removeObserver:view
+                       name:WineDisplayConfigurationChangedNotification
+                     object:NSApp];
+-        [(WineContentView *)window.contentView removeRetiredClient:view];
++        if (macdrv_visual_retention_enabled())
++        {
++            /* Dispose was a direct retired-array removal in v3; finish
++             * actual hide/elapsed before detach, including peer disposal. */
++            WineContentView *root = (WineContentView *)window.contentView;
++            finish_visual_retention_for_view(root, "visual-view-dispose");
++            if (view.visualContinuityRequestMs)
++            {
++                /* Unexpected orphan or array mismatch: exact held view
++                 * still being disposed, ensure nonvisual before detach. */
++                [view setHidden:YES];
++                view.clientRetired = NO;
++                view.clientBackingReady = NO;
++                trace_visual_continuity_release(view, "visual-orphan-dispose");
++            }
++        }
++        if ([(WineContentView *)window.contentView removeRetiredClient:view])
++            trace_client_view("retire-release", view, "dispose", 0, 0);
+         [view removeFromSuperview];
+         [view release];
+         [window updateForGLSubviews];
+@@ -4320,7 +5005,8 @@
+         if (!NSEqualRects(oldFrame, newFrame))
+         {
+             WineContentView *root = (WineContentView *)view.window.contentView;
+-            [root finishRetiredClient:view];
++            [root finishVisualRetentions:"visual-frame-change"];
++            [root finishRetiredClient:view reason:"frame-change"];
+             [[view superview] setNeedsDisplayInRect:oldFrame];
+             if (NSEqualPoints(oldFrame.origin, newFrame.origin))
+                 [view setFrameSize:newFrame.size];
+@@ -4344,6 +5030,14 @@
+  * Otherwise, the view is ordered above n.  If s is NULL, use the
+  * content view of w as the new superview.
+  */
++/* Each bit is independently required before skipping ONLY the
++ * Cocoa reorder of a retained, Win32-hidden old visual. */
++#define VISUAL_SAFE_REORDER_MASK 511u
++static bool visual_continuity_safe_reorder(unsigned int flags)
++{
++    return flags == VISUAL_SAFE_REORDER_MASK;
++}
++
+ void macdrv_set_view_superview(macdrv_view v, macdrv_view s, macdrv_window w, macdrv_view p, macdrv_view n)
+ {
+ @autoreleasepool
+@@ -4357,6 +5051,40 @@
+ 
+         if (!superview)
+             superview = [window contentView];
++
++        WineWindow* oldWindow, *newWindow;
++
++        if (macdrv_visual_retention_enabled() && view.clientRetired &&
++            view.visualContinuityRequestMs)
++        {
++            oldWindow = (WineWindow *)view.window;
++            newWindow = (WineWindow *)superview.window;
++            WineContentView *root = (WineContentView *)oldWindow.contentView;
++            unsigned long long now = visual_continuity_now_ms();
++            unsigned int flags = 1u;
++            if (view.superview == superview) flags |= 2u;
++            if (oldWindow && oldWindow == newWindow) flags |= 4u;
++            if (root && superview == root && view.superview == root) flags |= 8u;
++            if (!prev && !next) flags |= 16u;
++            if (superview && [superview.subviews indexOfObjectIdenticalTo:view] == 0) flags |= 32u;
++            if (NSEqualRects(view.frame, view.visualContinuityFrame)) flags |= 64u;
++            if (oldWindow && !oldWindow.closing && oldWindow.visible && oldWindow.keyWindow &&
++                [NSApp isActive] && !root.isHiddenOrHasHiddenAncestor) flags |= 128u;
++            if (now >= view.visualContinuityRequestMs &&
++                now - view.visualContinuityRequestMs < 140) flags |= 256u;
++            bool safe = visual_continuity_safe_reorder(flags);
++            if (safe)
++            {
++                view.visualSafeReorders = visual_continuity_reorder_increment(view.visualSafeReorders);
++                if (view.visualSafeReorders == 1)
++                    trace_client_view("visual-continuity-reorder", view, "held-same-root-routine-skip-first",
++                                      flags, (int)superview.subviews.count);
++                return; /* old visual already below live siblings */
++            }
++            trace_client_view("visual-continuity-reorder", view, "held-risky-reorder-release",
++                              flags, (int)superview.subviews.count);
++            finish_visual_retention_for_view(root, "visual-risky-held-reorder");
++        }
+ 
+         if (superview == [view superview])
+         {
+@@ -4370,11 +5098,36 @@
+                 return;
+         }
+ 
+-        WineWindow* oldWindow = (WineWindow*)[view window];
+-        WineWindow* newWindow = (WineWindow*)[superview window];
+-
++        /* Preserve the ordinary default-off fast path: resolve window
++         * properties only after the existing no-op checks (or held branch). */
++        oldWindow = (WineWindow *)view.window;
++        newWindow = (WineWindow *)superview.window;
++        /* Let a pending hidden peer reorder normally above the held
++         * bottom visual. Never skip normal active view ordering. Reparent
++         * or new unclassified live sibling reorder fails closed. */
++        if (macdrv_visual_retention_enabled() &&
++            [oldWindow.contentView isKindOfClass:[WineContentView class]] &&
++            [(WineContentView *)oldWindow.contentView hasVisualContinuityHold])
++        {
++            BOOL harmless = view.hidden && !view.clientRetired && view.superview == superview &&
++                            oldWindow == newWindow && superview == oldWindow.contentView;
++            if (harmless)
++                [(WineContentView *)oldWindow.contentView visualContinuityHiddenPeerReorder:view];
++            else
++            {
++                trace_client_view("visual-continuity-reorder", view, "unknown-live-or-reparent-release",
++                                  view.hidden, view.superview == superview);
++                finish_visual_retention_for_view(oldWindow.contentView, "visual-risky-peer-reorder");
++            }
++        }
++        if (view.superview != superview || newWindow != oldWindow)
++        {
++            finish_visual_retention_for_view(oldWindow.contentView, "visual-view-reparent");
++            if (newWindow != oldWindow)
++                finish_visual_retention_for_view(newWindow.contentView, "visual-view-reparent");
++        }
+         if (view.superview != superview)
+-            [(WineContentView *)oldWindow.contentView finishRetiredClient:view];
++            [(WineContentView *)oldWindow.contentView finishRetiredClient:view reason:"superview-change"];
+         if (prev)
+             [superview addSubview:view positioned:NSWindowBelow relativeTo:prev];
+         else
+@@ -4416,6 +5169,8 @@
+         CALayer* layer = [view layer];
+         CAShapeLayer* mask = (CAShapeLayer*)layer.mask;
+ 
++        if (view.clientRetired)
++            finish_visual_retention_for_view(view.window.contentView, "visual-clip-change");
+         [CATransaction begin];
+         [CATransaction setDisableActions:YES];
+         if (!path)
+@@ -4438,16 +5193,52 @@
+  */
+ void macdrv_set_view_hidden(macdrv_view v, bool hidden)
+ {
++    macdrv_set_view_hidden_visual(v, hidden, NULL, false);
++}
++
++void macdrv_set_view_hidden_visual(macdrv_view v, bool hidden, void *hwnd, bool hold)
++{
+ @autoreleasepool
+ {
+     WineContentView* view = (WineContentView*)v;
++    unsigned long long request = hold ? visual_continuity_now_ms() : 0;
+ 
+     OnMainThreadAsync(^{
+         WineWindow *window = (WineWindow *)view.window;
+         WineContentView *root = (WineContentView *)window.contentView;
+-        if ([root removeRetiredClient:view] && !hidden)
+-            [[view superview] addSubview:view positioned:NSWindowAbove relativeTo:nil];
++        BOOL visual = macdrv_visual_retention_enabled();
++        BOOL explicit_visual_release = visual && view.visualContinuityRequestMs != 0;
++        if (visual)
++        {
++            view.visualRetentionHwnd = hwnd;
++            if (hold && request && hidden && [root isKindOfClass:[WineContentView class]] &&
++                [root retireVisualClientView:view requestMs:request]) return;
++        }
++        if ([root removeRetiredClient:view])
++        {
++            trace_client_view("retire-release", view, hidden ? "explicit-hide" : "re-show", 0, 0);
++            if (!hidden) [[view superview] addSubview:view positioned:NSWindowAbove relativeTo:nil];
++        }
++        if (visual && !hidden)
++        {
++            /* Reveal the live view and retire the held sibling in the same
++             * main-thread transaction, never wait for a GPU callback. */
++            [CATransaction begin];
++            [CATransaction setDisableActions:YES];
++        }
+         [view setHidden:hidden];
++        if (explicit_visual_release)
++            trace_visual_continuity_release(view, hidden ? "visual-explicit-hide" : "visual-re-show");
++        if (visual && !hidden)
++        {
++            finish_visual_retention_for_view(root, "visual-live-view-shown");
++            [CATransaction commit];
++        }
++        /* Actual main-thread assignment, not a display/compositor ack. */
++        if (window && view != root && view.frame.size.width >= 512 &&
++            view.frame.size.height >= 384 && macdrv_handoff_client_event())
++            trace_client_view("client-main-visibility", view, hidden ? "hide" : "show",
++                              [view isHidden], [view isHiddenOrHasHiddenAncestor]);
+         if (!hidden) [root watchClientReplacement:view];
+         [window updateForGLSubviews];
+     });
+--- a/dlls/winemac.drv/macdrv.h
++++ b/dlls/winemac.drv/macdrv.h
+@@ -210,6 +210,7 @@
+     RECT                   *clip_rects; /* last clip given to macdrv_set_view_clip_rects */
+     int                     clip_count; /* -1: unclipped, 0: fully obscured */
+     struct list             idle_entry; /* entry in the list of idle surfaces, if it's in there */
++    unsigned int            handoff_trace_pending; /* diagnostic only: next native present callback, 1 hide/2 show */
+ };
+ 
+ extern struct macdrv_client_surface *impl_from_client_surface(struct client_surface *client);
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -557,6 +557,24 @@
+ extern void macdrv_release_readback_view(macdrv_view view);
+ extern void macdrv_set_view_superview(macdrv_view v, macdrv_view s, macdrv_window w, macdrv_view p, macdrv_view n);
+ extern void macdrv_set_view_hidden(macdrv_view v, bool hidden);
++/* Default-off metadata-only diagnostic; does not read pixel/caption data. */
++extern bool macdrv_handoff_trace_enabled(void);
++extern void macdrv_handoff_layer_set_process(bool enabled);
++extern bool macdrv_handoff_client_event(void);
++extern bool macdrv_visual_continuity_ready(void);
++extern unsigned int macdrv_visual_continuity_admit(void);
++extern bool macdrv_visual_continuity_pattern_log(void);
++/* Visual-only warm editor transition review; no Win32 visibility changes. */
++extern void macdrv_visual_retention_set_process(bool enabled);
++extern bool macdrv_visual_retention_enabled(void);
++extern void macdrv_cancel_visual_continuity(const char *reason);
++extern void macdrv_visual_continuity_input(const void *event_identity, unsigned int type, long click_count,
++                                           long window_number, double x, double y,
++                                           double event_time, double double_click_interval);
++extern void macdrv_visual_continuity_event_end(const void *event_identity);
++extern void macdrv_set_view_hidden_visual(macdrv_view v, bool hidden, void *hwnd, bool hold);
++extern void macdrv_handoff_trace(const char *event, void *root, void *child, void *view,
++                                 CGRect bounds, const char *reason, int value, int auxiliary);
+ extern void macdrv_retire_client_view(macdrv_view v);
+ extern void macdrv_set_view_clip_rects(macdrv_view v, const CGRect *rects, int count);
+ extern void macdrv_add_view_opengl_context(macdrv_view v, macdrv_opengl_context c);
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -446,14 +446,20 @@
+     setup_options();
+     load_strings(params->strings);
+ 
+-    /* Default off, only the exact Windows executable; no title or account
+-     * checks. Establish identity on this Wine thread, not AppKit's thread. */
+-    {
+-        const char *option = getenv("AD26_GDI_TILE");
++    /* Independent default-off native review features. Establish exact
++     * Windows process identity before AppKit. The combined path was not
++     * validated: an explicit tile opt-in excludes continuity/sequence
++     * diagnostic admission, rather than silently mixing rendering modes. */
++    {
++        const char *tile_option = getenv("AD26_GDI_TILE");
++        const char *trace_option = getenv("AD26_HANDOFF_LAYER_TRACE");
+         const WCHAR *image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
+         const WCHAR *base = image ? wcsrchr(image, '\\') : NULL;
+-        macdrv_ad26_gdi_tile_set_process(option && !strcmp(option, "1") && image &&
+-                                       !wcsicmp(base ? base + 1 : image, u"X2.exe"));
++        const bool exact_x2 = image && !wcsicmp(base ? base + 1 : image, u"X2.exe");
++        const bool tile_enabled = tile_option && !strcmp(tile_option, "1") && exact_x2;
++        macdrv_ad26_gdi_tile_set_process(tile_enabled);
++        macdrv_handoff_layer_set_process(trace_option && !strcmp(trace_option, "1") && exact_x2 && !tile_enabled);
++        macdrv_visual_retention_set_process(exact_x2 && !tile_enabled);
+     }
+ 
+     macdrv_err_on = ERR_ON(macdrv);
+--- a/dlls/winemac.drv/surface.c
++++ b/dlls/winemac.drv/surface.c
+@@ -89,6 +89,13 @@
+     CGImageRef image;
+     struct macdrv_win_data *data;
+     struct macdrv_altium_pan_frame pan_frame;
++
++    if (macdrv_handoff_trace_enabled() && rect->right - rect->left >= 512 && rect->bottom - rect->top >= 384)
++    {
++        macdrv_handoff_trace("gdi-root-surface", window_surface->hwnd, NULL, NULL, cgrect_from_rect(*rect), "win-surface-bounds", 0, 0);
++        macdrv_handoff_trace("gdi-flush", window_surface->hwnd, NULL, NULL, cgrect_from_rect(*dirty), "win-dirty", shape_changed, 0);
++        macdrv_handoff_trace("gdi-flush-opaque", window_surface->hwnd, NULL, NULL, cgrect_from_rect(surface->opaque_paint), "win-opaque", 0, 0);
++    }
+ 
+     colorspace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+     image = CGImageCreate(color_info->bmiHeader.biWidth, abs(color_info->bmiHeader.biHeight), 8, 32,
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1473,15 +1473,315 @@
+     return visible;
+ }
+ 
++/* Private bounded class-only diagnostic: no captions, no document
++ * names, no text from controls. Full exact ancestry through root or
++ * refuse. Only ASCII class identifiers, never truncated/escaped tokens. */
++static BOOL client_class_chain(HWND hwnd, HWND root, char chain[512])
++{
++    unsigned int used = 0, depth;
++    if (!hwnd || !root || hwnd == root) return FALSE;
++    for (depth = 0; depth < 8; ++depth)
++    {
++        WCHAR buffer[256] = {0};
++        UNICODE_STRING name = {0, sizeof(buffer), buffer};
++        int i, len = NtUserGetClassName(hwnd, FALSE, &name);
++        if (len <= 0 || len >= 63 || used + len + 2 > 512) return FALSE;
++        if (used) chain[used++] = '/';
++        for (i = 0; i < len; ++i)
++        {
++            WCHAR c = buffer[i];
++            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++                  (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '#'))
++                return FALSE;
++            chain[used++] = (char)c;
++        }
++        chain[used] = 0;
++        if (hwnd == root) return TRUE;
++        {
++            HWND parent = NtUserGetAncestor(hwnd, GA_PARENT);
++            if (!parent || parent == hwnd) return FALSE;
++            hwnd = parent;
++        }
++    }
++    return FALSE;
++}
++
++/* Exact class chain observed in actual populated schematic QA only. */
++#define AD26_SCHEMA_CHAIN "SchView/TSCHView_GraphicalForm/TViewComponent/TdxTabSheet/TBinderViewControl/TBinderView/TXPExtPanel/TDocumentForm"
++static BOOL binder_class_is(HWND hwnd, const WCHAR *expected)
++{
++    WCHAR buf[64] = {0};
++    UNICODE_STRING name = {0, sizeof(buf), buf};
++    int len = NtUserGetClassName(hwnd, FALSE, &name);
++    return len > 0 && len < 63 && !wcscmp(buf, expected);
++}
++
++/* Only direct children of an exact verified tab/binder. No titles or
++ * control text, no unrestricted process window enumeration. */
++static HWND binder_unique_child(HWND parent, const WCHAR *expected)
++{
++    HWND child, match = 0;
++    unsigned int count = 0;
++    for (child = NtUserGetWindowRelative(parent, GW_CHILD); child;
++         child = NtUserGetWindowRelative(child, GW_HWNDNEXT))
++    {
++        if (++count > 32 || NtUserGetAncestor(child, GA_PARENT) != parent) return 0;
++        if (binder_class_is(child, expected))
++        {
++            if (match) return 0;
++            match = child;
++        }
++    }
++    return match;
++}
++
++/* Explain fail-closed decision and separately inspect the same exact
++ * binder even while the binder is hidden (style != effective visibility).
++ * Diagnostics only: no selection, window state, or renderer mutation. */
++struct binder_snapshot
++{
++    HWND binder, tab, effective_tab, style_tab, style_peer, effective_peer;
++    unsigned int state;
++    int effective_count, style_count, sibling_count;
++    const char *stop;
++};
++static HWND binder_schematic_child(HWND tab, HWND root)
++{
++    char chain[512] = {0};
++    HWND component = binder_unique_child(tab, u"TViewComponent"), form, peer;
++    if (!component) return 0;
++    form = binder_unique_child(component, u"TSCHView_GraphicalForm");
++    if (!form) return 0;
++    peer = binder_unique_child(form, u"SchView");
++    if (!peer || !client_class_chain(peer, root, chain) || strcmp(chain, AD26_SCHEMA_CHAIN)) return 0;
++    return peer;
++}
++static unsigned int binder_visibility_bits(HWND hwnd)
++{
++    if (!hwnd) return 0;
++    return (NtUserIsWindowVisible(hwnd) ? 1 : 0) |
++           ((NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE) ? 2 : 0);
++}
++static void binder_snapshot_state(HWND outgoing, HWND root, struct binder_snapshot *s)
++{
++    char chain[512] = {0};
++    HWND form, component, tab, binder, binder_parent, sibling;
++    unsigned int steps = 0;
++    memset(s, 0, sizeof(*s));
++    s->effective_count = s->style_count = s->sibling_count = -1;
++    s->stop = "chain-unavailable";
++    if (!client_class_chain(outgoing, root, chain)) return;
++    s->stop = "chain-mismatch";
++    if (strcmp(chain, AD26_SCHEMA_CHAIN)) return;
++    s->stop = "form-mismatch";
++    form = NtUserGetAncestor(outgoing, GA_PARENT);
++    if (!form || !binder_class_is(form, u"TSCHView_GraphicalForm")) return;
++    s->stop = "component-mismatch";
++    component = NtUserGetAncestor(form, GA_PARENT);
++    if (!component || !binder_class_is(component, u"TViewComponent")) return;
++    s->stop = "tab-mismatch";
++    tab = NtUserGetAncestor(component, GA_PARENT);
++    if (!tab || !binder_class_is(tab, u"TdxTabSheet")) return;
++    s->tab = tab;
++    s->stop = "binder-mismatch";
++    binder = NtUserGetAncestor(tab, GA_PARENT);
++    if (!binder || !binder_class_is(binder, u"TBinderViewControl")) return;
++    s->binder = binder;
++    binder_parent = NtUserGetAncestor(binder, GA_PARENT);
++    s->stop = "binder-parent-mismatch";
++    if (!binder_parent || !binder_class_is(binder_parent, u"TBinderView")) return;
++    /* 2 bits per known ancestor: effective visibility bit0, style bit1. */
++    s->state = binder_visibility_bits(root) |
++        (binder_visibility_bits(binder_parent) << 2) |
++        (binder_visibility_bits(binder) << 4) |
++        (binder_visibility_bits(tab) << 6) |
++        (binder_visibility_bits(outgoing) << 8);
++    s->effective_count = s->style_count = s->sibling_count = 0;
++    for (sibling = NtUserGetWindowRelative(binder, GW_CHILD); sibling;
++         sibling = NtUserGetWindowRelative(sibling, GW_HWNDNEXT))
++    {
++        s->stop = "sibling-limit";
++        if (++steps > 64) goto invalid;
++        s->stop = "sibling-parent-mismatch";
++        if (NtUserGetAncestor(sibling, GA_PARENT) != binder) goto invalid;
++        if (!binder_class_is(sibling, u"TdxTabSheet")) continue;
++        ++s->sibling_count;
++        if (NtUserIsWindowVisible(sibling))
++        {
++            ++s->effective_count;
++            s->effective_tab = sibling;
++        }
++        if (NtUserGetWindowLongW(sibling, GWL_STYLE) & WS_VISIBLE)
++        {
++            ++s->style_count;
++            s->style_tab = sibling;
++        }
++    }
++    /* For diagnosis, resolve unique style-visible descendant even if
++     * binder hidden. This is not proof of selected destination. */
++    if (s->effective_count == 1)
++        s->effective_peer = binder_schematic_child(s->effective_tab, root);
++    else s->effective_tab = 0;
++    if (s->style_count == 1)
++        s->style_peer = binder_schematic_child(s->style_tab, root);
++    else s->style_tab = 0;
++    if (!(s->state & (1u << 4))) s->stop = "binder-not-effectively-visible";
++    else if (s->effective_count != 1) s->stop = "effective-tab-count";
++    else if (s->style_count != 1) s->stop = "style-tab-count";
++    else if (s->effective_tab != s->style_tab) s->stop = "tab-state-disagrees";
++    else if (s->effective_tab == s->tab) s->stop = "current-tab-selected";
++    else if (!s->effective_peer || s->effective_peer != s->style_peer) s->stop = "peer-unavailable";
++    else s->stop = "exact-visible-schematic-peer";
++    return;
++invalid:
++    s->effective_count = s->style_count = s->sibling_count = -1;
++    s->effective_tab = s->style_tab = 0;
++}
++
++/* Limited visual continuity experiment, not a selection predictor.
++ * Binder is hidden before the new selected editor is known. Preserve
++ * only an already-visible outgoing canvas, never input routing. */
++#define AD26_BINDER_HIDE_STATE 675u
++static BOOL binder_visual_continuity_pattern(const struct binder_snapshot *s, HWND outgoing)
++{
++    /* bits: root effective+style=3; TBinderView=0; BinderControl=2;
++     * old/current tab=2; outgoing SchView=2. Exactly one style-visible
++     * tab, no effective-visible tabs, still outgoing schematic selected. */
++    return outgoing && s->binder && s->tab &&
++           s->state == AD26_BINDER_HIDE_STATE && s->sibling_count >= 2 &&
++           s->effective_count == 0 && s->style_count == 1 &&
++           s->style_tab == s->tab && s->style_peer == outgoing &&
++           s->stop && !strcmp(s->stop, "binder-not-effectively-visible");
++}
++
++
++static bool visual_retention_process;
++void macdrv_visual_retention_set_process(bool enabled)
++{
++#ifdef AD26_VISUAL_CONTINUITY_REVIEW_ENABLED
++    const char *option = getenv("AD26_VISUAL_BINDER_CONTINUITY");
++    const char *readback = getenv("WINE_MAC_GDI_READBACK");
++    const char *latch = getenv("WINE_MAC_HANDOFF_LATCH");
++    visual_retention_process = enabled && option && !strcmp(option, "1") &&
++        (!readback || !atoi(readback)) && (!latch || strcmp(latch, "1"));
++#else
++    (void)enabled;
++#endif
++}
++bool macdrv_visual_retention_enabled(void) { return visual_retention_process; }
++
++static BOOL client_visual_retention_eligible(struct macdrv_client_surface *surface)
++{
++#ifdef AD26_VISUAL_CONTINUITY_REVIEW_ENABLED
++    char chain[512] = {0};
++    HWND hwnd = surface->client.hwnd, root = surface->client.toplevel;
++    if (!visual_retention_process || !root || root == hwnd ||
++        surface->client.monitor_rect.right - surface->client.monitor_rect.left < 512 ||
++        surface->client.monitor_rect.bottom - surface->client.monitor_rect.top < 384)
++        return FALSE;
++    return NtUserGetAncestor(hwnd, GA_ROOT) == root &&
++           NtUserIsWindowVisible(root) && client_class_chain(hwnd, root, chain) &&
++           !strcmp(chain, AD26_SCHEMA_CHAIN);
++#else
++    (void)surface;
++    return FALSE;
++#endif
++}
++
+ static void client_surface_set_hidden(struct macdrv_client_surface *surface, int hidden)
+ {
++    BOOL retire, visual_eligible = FALSE, visual_hold = FALSE;
+     if (surface->hidden == hidden) return;
+ 
+     TRACE("%s hidden %d\n", debugstr_client_surface(&surface->client), hidden);
+-    if (hidden && !surface->hidden && is_hidden_client_in_visible_window(surface->client.hwnd))
+-        macdrv_retire_client_view(surface->cocoa_view);
+-    else
+-        macdrv_set_view_hidden(surface->cocoa_view, hidden);
++    retire = hidden && !surface->hidden && is_hidden_client_in_visible_window(surface->client.hwnd);
++    if (macdrv_handoff_trace_enabled())
++        macdrv_handoff_trace("child-visibility", surface->client.toplevel, surface->client.hwnd, surface->cocoa_view,
++                             cgrect_from_rect(surface->client.monitor_rect), retire ? "request-retire" : hidden ? "hide" : "show",
++                             surface->hidden, hidden);
++    if (surface->client.toplevel && surface->client.toplevel != surface->client.hwnd &&
++        surface->client.monitor_rect.right - surface->client.monitor_rect.left >= 512 &&
++        surface->client.monitor_rect.bottom - surface->client.monitor_rect.top >= 384 &&
++        macdrv_handoff_client_event())
++    {
++        DWORD error = RtlGetLastWin32Error();
++        BOOL visible = NtUserIsWindowVisible(surface->client.hwnd);
++        BOOL root_visible = NtUserIsWindowVisible(surface->client.toplevel);
++        if (macdrv_handoff_client_event())
++        {
++            char chain[512] = {0};
++            BOOL known = client_class_chain(surface->client.hwnd, surface->client.toplevel, chain);
++            macdrv_handoff_trace("client-class-chain", surface->client.toplevel, surface->client.hwnd,
++                                 surface->cocoa_view, cgrect_from_rect(surface->client.monitor_rect),
++                                 known ? chain : "class-chain-unavailable", known, hidden);
++        }
++        /* Snapshot the same exact schematic chain at both early genuine
++         * hide and late show, using the existing bounded diagnostic budget.
++         * Never record titles or project data. */
++        if (root_visible && macdrv_handoff_client_event())
++        {
++            struct binder_snapshot snapshot;
++            binder_snapshot_state(surface->client.hwnd, surface->client.toplevel, &snapshot);
++            macdrv_handoff_trace(hidden ? "client-binder-early" : "client-binder-late",
++                                 surface->client.toplevel, snapshot.binder, surface->cocoa_view,
++                                 cgrect_from_rect(surface->client.monitor_rect), snapshot.stop,
++                                 snapshot.state, snapshot.sibling_count);
++            if (macdrv_handoff_client_event())
++                macdrv_handoff_trace(hidden ? "client-binder-early-tabs" : "client-binder-late-tabs",
++                                     surface->client.toplevel, snapshot.style_tab, surface->cocoa_view,
++                                     cgrect_from_rect(surface->client.monitor_rect), snapshot.stop,
++                                     snapshot.effective_count, snapshot.style_count);
++            if (macdrv_handoff_client_event())
++                macdrv_handoff_trace(hidden ? "client-binder-early-style-peer" : "client-binder-late-style-peer",
++                                     surface->client.toplevel, snapshot.style_peer, surface->cocoa_view,
++                                     cgrect_from_rect(surface->client.monitor_rect),
++                                     snapshot.style_peer ? "exact-schematic-chain" : "none-or-unknown",
++                                     !!snapshot.style_peer, snapshot.style_tab == snapshot.tab);
++        }
++        RtlSetLastWin32Error(error);
++        macdrv_handoff_trace("client-win-visibility", surface->client.toplevel, surface->client.hwnd,
++                             surface->cocoa_view, cgrect_from_rect(surface->client.monitor_rect),
++                             hidden ? "hide" : "show", visible, root_visible);
++        __atomic_store_n(&surface->handoff_trace_pending, hidden ? 1 : 2, __ATOMIC_RELAXED);
++    }
++    if (macdrv_visual_retention_enabled())
++    {
++        DWORD error = RtlGetLastWin32Error();
++        visual_eligible = client_visual_retention_eligible(surface);
++        /* Genuine Win32 visibility change only. An occluded but still
++         * visible child (e.g. actual Home selection) must disappear. */
++        if (visual_eligible && hidden && surface->hidden == 0 &&
++            !NtUserIsWindowVisible(surface->client.hwnd) && macdrv_visual_continuity_ready())
++        {
++            struct binder_snapshot snapshot;
++            BOOL pattern;
++            unsigned int request;
++            binder_snapshot_state(surface->client.hwnd, surface->client.toplevel, &snapshot);
++            pattern = binder_visual_continuity_pattern(&snapshot, surface->client.hwnd);
++            request = pattern ? macdrv_visual_continuity_admit() : 0;
++            visual_hold = request != 0;
++            /* Deliberately do not infer destination. Admission has an
++             * independent explicit QA cap; routine metadata exhaustion
++             * cannot suppress a valid hold. Pattern-only rejection logs
++             * have their own finite cap and never affect admission. */
++            if (visual_hold || (!pattern && macdrv_visual_continuity_pattern_log()))
++                macdrv_handoff_trace("visual-continuity-candidate", surface->client.toplevel,
++                                     surface->client.hwnd, surface->cocoa_view,
++                                     cgrect_from_rect(surface->client.monitor_rect),
++                                     visual_hold ? "observed-binder-hidden" : "pattern-rejected",
++                                     snapshot.state, snapshot.style_count);
++            if (visual_hold)
++                macdrv_handoff_trace("visual-continuity-admit", surface->client.toplevel,
++                                     surface->client.hwnd, surface->cocoa_view,
++                                     cgrect_from_rect(surface->client.monitor_rect),
++                                     "independent-qa-request", request, 32);
++        }
++        RtlSetLastWin32Error(error);
++    }
++    if (retire) macdrv_retire_client_view(surface->cocoa_view);
++    else if (visual_eligible)
++        macdrv_set_view_hidden_visual(surface->cocoa_view, hidden, surface->client.hwnd, visual_hold);
++    else macdrv_set_view_hidden(surface->cocoa_view, hidden);
+     surface->hidden = hidden;
+ }
+ 
+@@ -1502,6 +1802,10 @@
+     if ((data = get_win_data(hwnd)))
+     {
+         hidden = data->client_view != surface->cocoa_view || count == 0;
++        if (macdrv_handoff_trace_enabled() && surface->hidden != hidden)
++            macdrv_handoff_trace("child-clip", surface->client.toplevel, hwnd, surface->cocoa_view,
++                                 cgrect_from_rect(surface->client.monitor_rect), data->client_view == surface->cocoa_view ? "current" : "not-current",
++                                 count, hidden);
+         if (hidden)
+             client_surface_set_hidden(surface, 1);
+         else if (client_surface_set_clip(surface, rects, count))
+@@ -1543,6 +1847,9 @@
+     if (!(data = get_win_data(hwnd))) return;
+     if (data->client_view != surface->cocoa_view)
+     {
++        if (macdrv_handoff_trace_enabled())
++            macdrv_handoff_trace("client-present-new", surface->client.toplevel, hwnd, surface->cocoa_view,
++                                 cgrect_from_rect(surface->client.monitor_rect), "new-current", child, 0);
+         if (data->client_view) macdrv_set_view_hidden(data->client_view, TRUE);
+         data->client_view = surface->cocoa_view;
+         surface->hidden = -1;  /* the previous surface may have hidden us behind our back */
+@@ -1550,7 +1857,22 @@
+     if (!child) client_surface_set_hidden(surface, 0);
+     release_win_data(data);
+ 
+-    if (child) client_surface_sync_child(surface);
++    if (child)
++    {
++        unsigned int pending;
++        client_surface_sync_child(surface);
++        /* One callback after each traced clip transition, not a frame-rate
++         * logger. In Wine Vulkan this is after the host QueuePresent call,
++         * regardless of its status; it is not a GPU/display acknowledgement. */
++        if (__atomic_load_n(&surface->handoff_trace_pending, __ATOMIC_RELAXED) &&
++            (pending = __atomic_exchange_n(&surface->handoff_trace_pending, 0, __ATOMIC_RELAXED)) &&
++            macdrv_handoff_client_event())
++            macdrv_handoff_trace("client-native-present-callback", surface->client.toplevel,
++                                 surface->client.hwnd, surface->cocoa_view,
++                                 cgrect_from_rect(surface->client.monitor_rect),
++                                 pending == 1 ? "after-hide-request" : "after-show-request",
++                                 pending, !!hdc);
++    }
+ }
+ 
+ static const struct client_surface_funcs macdrv_client_surface_funcs =

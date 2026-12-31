@@ -1032,6 +1032,7 @@ run_editor() {
                     install_dxvk "$(dirname "$exe")"
                     if is_intel_mac; then
                         export DXVK_ALTIUM_SNORM_ROUND="${DXVK_ALTIUM_SNORM_ROUND:-1}"
+                        export DXVK_AD26_VIA_SEMANTIC_SPLIT="${AD26_AMD_VIA_SPLIT:-0}"
                     fi
                     ;;
                 dxmt)

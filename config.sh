@@ -88,6 +88,8 @@ AD26_PARALLEL_MODELS="${AD26_PARALLEL_MODELS:-1}"
 # Reuse primitive geometry and batch solid Direct2D draws in source order.
 # The release includes an optional DXMT renderer for Altium 26 on Intel Macs.
 AD26_RENDERER="${AD26_RENDERER:-dxvk}"
+# Experimental AMD Navi21/MoltenVK 1.4.0 2D via-speckle pass split; off by default.
+AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT:-0}"
 AD26_D2D_PRIMITIVE_CACHE="${AD26_D2D_PRIMITIVE_CACHE:-1}"
 AD26_D2D_BATCH="${AD26_D2D_BATCH:-1}"
 

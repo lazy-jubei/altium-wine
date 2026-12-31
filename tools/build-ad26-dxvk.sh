@@ -21,7 +21,7 @@ if [ ! -d "$BUILD_ROOT/dxvk" ]; then
     mkdir "$BUILD_ROOT/dxvk"
     tar -xzf "$archive" --strip-components 1 -C "$BUILD_ROOT/dxvk"
 fi
-for feature in gdi amd-snorm-layer-index; do
+for feature in gdi amd-snorm-layer-index amd-via-split; do
     patch_file="$KIT_DIR/patches/dxvk-ad26-$feature.patch"
     patch_sha="$(shasum -a 256 "$patch_file" | awk '{print $1}')"
     stamp="$BUILD_ROOT/dxvk/.altium-$feature-patched"

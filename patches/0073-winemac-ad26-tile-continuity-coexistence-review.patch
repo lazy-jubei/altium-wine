@@ -1,0 +1,142 @@
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -446,10 +446,8 @@
+     setup_options();
+     load_strings(params->strings);
+ 
+-    /* Independent default-off native review features. Establish exact
+-     * Windows process identity before AppKit. The combined path was not
+-     * validated: an explicit tile opt-in excludes continuity/sequence
+-     * diagnostic admission, rather than silently mixing rendering modes. */
++    /* Independent default-off native review features. The combined QA
++     * experiment needs both review compile gates and its own exact opt-in. */
+     {
+         const char *tile_option = getenv("AD26_GDI_TILE");
+         const char *trace_option = getenv("AD26_HANDOFF_LAYER_TRACE");
+@@ -457,9 +455,15 @@
+         const WCHAR *base = image ? wcsrchr(image, '\\') : NULL;
+         const bool exact_x2 = image && !wcsicmp(base ? base + 1 : image, u"X2.exe");
+         const bool tile_enabled = tile_option && !strcmp(tile_option, "1") && exact_x2;
++        bool combined_review = false;
++#if defined(AD26_VISUAL_CONTINUITY_REVIEW_ENABLED) && defined(AD26_TILE_CONTINUITY_COEXISTENCE_REVIEW)
++        const char *combined_option = getenv("AD26_TILE_CONTINUITY_COEXISTENCE");
++        combined_review = tile_enabled && combined_option && !strcmp(combined_option, "1");
++#endif
+         macdrv_ad26_gdi_tile_set_process(tile_enabled);
+-        macdrv_handoff_layer_set_process(trace_option && !strcmp(trace_option, "1") && exact_x2 && !tile_enabled);
+-        macdrv_visual_retention_set_process(exact_x2 && !tile_enabled);
++        macdrv_handoff_layer_set_process(trace_option && !strcmp(trace_option, "1") && exact_x2 &&
++                                         (!tile_enabled || combined_review));
++        macdrv_visual_retention_set_process(exact_x2 && (!tile_enabled || combined_review));
+     }
+ 
+     macdrv_err_on = ERR_ON(macdrv);
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -537,6 +537,7 @@
+ extern void macdrv_ad26_gdi_tile_pending_down(id event, unsigned long ticks);
+ extern bool macdrv_ad26_gdi_tile_allowed(id view);
+ extern bool macdrv_ad26_gdi_tile_has_backing(id view);
++extern bool macdrv_ad26_gdi_tile_blocked_by_hold(id view);
+ extern void macdrv_ad26_gdi_tile_cancel_view(id view, bool restore);
+ #endif
+ extern void macdrv_window_set_color_image(macdrv_window w, CGImageRef image, CGRect rect, CGRect dirty, CGRect paint,
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -1147,6 +1147,16 @@
+         layer.contents = nil; layer.position = surfaceRect.origin;
+         ad26TileDirtyValid = ad26TileDirtyAll = ad26TileRestoreRetried = NO;
+         [CATransaction commit];
++        /* Bounded QA metadata only: actual assignment, not scanout. */
++        if (macdrv_visual_retention_enabled())
++        {
++            static unsigned int tile_assignment_log_count;
++            if (tile_assignment_log_count < 8)
++            {
++                ++tile_assignment_log_count;
++                trace_client_view("coexistence-tile-assigned", self, "tile-layer-commit", (int)updates.count, rebuild);
++            }
++        }
+         return 1;
+     }
+ 
+@@ -1205,6 +1215,15 @@
+                 layer.contents = (id)image;
+                 [self ad26DropTiles];
+                 [CATransaction commit];
++                if (macdrv_visual_retention_enabled() && macdrv_ad26_gdi_tile_process_enabled())
++                {
++                    static unsigned int full_restore_log_count;
++                    if (full_restore_log_count < 8)
++                    {
++                        ++full_restore_log_count;
++                        trace_client_view("coexistence-tile-restored", self, "full-image-commit", 1, 0);
++                    }
++                }
+             }
+             else
+             {
+@@ -1354,6 +1373,21 @@
+             trace_client_view("visual-continuity-reject", view, "no-known-warm-peer", 0, 0);
+             return NO;
+         }
++        /* In the combined QA-only mode the main-thread root may still have
++         * tile layers after a right-button gesture ended. Never retain a
++         * child over this pending transition: invalidate the tile gesture
++         * and wait for ordinary full-image restore on a future request.
++         * The current Win32 hide proceeds normally if any tile host exists. */
++        if (macdrv_ad26_gdi_tile_process_enabled())
++        {
++            macdrv_ad26_gdi_tile_cancel_view(self, true);
++            if (ad26TileHost)
++            {
++                [self setNeedsDisplay:YES];
++                trace_client_view("visual-continuity-reject", view, "tile-backing-awaiting-full-restore", 0, 0);
++                return NO;
++            }
++        }
+         /* Recheck after enumerating peers; never start a late hold. */
+         now = visual_continuity_now_ms();
+         if (!request || now < request || now - request >= 140)
+@@ -4718,6 +4752,13 @@
+  * Push a window surface color pixel update in a specified rect (in non-client
+  * area coordinates).
+  */
++/* Main-thread only. A retained child always excludes new root tiles,
++ * even if a delayed right-button confirmation is still queued. */
++bool macdrv_ad26_gdi_tile_blocked_by_hold(id view)
++{
++    return [view isKindOfClass:[WineContentView class]] &&
++        [(WineContentView *)view hasVisualContinuityHold];
++}
+ bool macdrv_ad26_gdi_tile_has_backing(id view)
+ {
+     return [view isKindOfClass:[WineContentView class]] && [(WineContentView *)view ad26HasTileBacking];
+--- a/dlls/winemac.drv/cocoa_schematicpan.m
++++ b/dlls/winemac.drv/cocoa_schematicpan.m
+@@ -110,6 +110,7 @@
+     ad26_tile_clear_pending(); ad26_tile_end(true);
+     if (event.type != NSEventTypeRightMouseDown || !ad26_tile_no_modifiers(event.modifierFlags) ||
+         !ad26_tile_visible_root(window) || !view ||
++        macdrv_ad26_gdi_tile_blocked_by_hold(view) ||
+         !CGRectContainsPoint(view.layer.bounds, [view convertPoint:event.locationInWindow fromView:nil])) return;
+     ad26_tile_pending_window = [window retain]; ad26_tile_pending_ticks = ticks;
+ }
+@@ -122,7 +123,8 @@
+         bool same_root = ad26_tile_pending_window && ad26_tile_pending_window == window;
+         bool same_ticks = same_root && ad26_tile_pending_ticks == ticks;
+         bool backing = view && (view.layer.contents || macdrv_ad26_gdi_tile_has_backing(view));
+-        if (ad26_tile_gesture_allowed(macdrv_ad26_gdi_tile_process_enabled(), exact_schematic,
++        if (!macdrv_ad26_gdi_tile_blocked_by_hold(view) &&
++            ad26_tile_gesture_allowed(macdrv_ad26_gdi_tile_process_enabled(), exact_schematic,
+                 same_root, same_ticks, !!([NSEvent pressedMouseButtons] & 2),
+                 ad26_tile_no_modifiers([NSEvent modifierFlags]), ad26_tile_visible_root(window),
+                 backing, macdrv_altium_pan_preview_active()))
+@@ -133,6 +135,7 @@
+ bool macdrv_ad26_gdi_tile_allowed(id object)
+ {
+     return macdrv_ad26_gdi_tile_process_enabled() && ad26_tile_view == object &&
++        !macdrv_ad26_gdi_tile_blocked_by_hold(object) &&
+         ad26_tile_visible_root([object window]) && !!([NSEvent pressedMouseButtons] & 2) &&
+         ad26_tile_no_modifiers([NSEvent modifierFlags]) && !macdrv_altium_pan_preview_active();
+ }

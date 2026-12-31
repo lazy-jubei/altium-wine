@@ -1,0 +1,778 @@
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -522,16 +522,26 @@
+ };
+ extern void macdrv_altium_pan_note_copy(const void *bits, int stride, CGRect viewport, CGPoint anchor);
+ extern void macdrv_altium_pan_get_frame(const void *bits, struct macdrv_altium_pan_frame *frame);
++/* Optional Altium 26 root GDI tiling; independent of diagnostic timing. */
++extern void macdrv_ad26_gdi_tile_set_process(int enabled);
++extern int macdrv_ad26_gdi_tile_process_enabled(void);
++extern void macdrv_ad26_gdi_tile_confirm(macdrv_window window, unsigned long ticks, int exact_schematic);
++
++
+ #ifdef __OBJC__
+ extern void macdrv_altium_pan_set_frame(id view, const struct macdrv_altium_pan_frame *frame);
+ extern void macdrv_altium_pan_draw(id view);
+ extern void macdrv_altium_pan_cancel_view(id view);
+ extern void macdrv_altium_pan_event(id event);
+ extern int macdrv_altium_pan_preview_active(void);
++extern void macdrv_ad26_gdi_tile_pending_down(id event, unsigned long ticks);
++extern bool macdrv_ad26_gdi_tile_allowed(id view);
++extern bool macdrv_ad26_gdi_tile_has_backing(id view);
++extern void macdrv_ad26_gdi_tile_cancel_view(id view, bool restore);
+ #endif
+ extern void macdrv_window_set_color_image(macdrv_window w, CGImageRef image, CGRect rect, CGRect dirty, CGRect paint,
+                                          const struct macdrv_altium_pan_frame *frame);
+-extern void macdrv_window_set_shape_image(macdrv_window w, CGImageRef image);
++extern void macdrv_window_set_shape_image(macdrv_window w, CGImageRef image, CGRect exactRect);
+ extern void macdrv_set_window_shape(macdrv_window w, const CGRect *rects, int count);
+ extern void macdrv_set_window_alpha(macdrv_window w, CGFloat alpha);
+ extern void macdrv_window_use_per_pixel_alpha(macdrv_window w, bool use_per_pixel_alpha);
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -446,6 +446,16 @@
+     setup_options();
+     load_strings(params->strings);
+ 
++    /* Default off, only the exact Windows executable; no title or account
++     * checks. Establish identity on this Wine thread, not AppKit's thread. */
++    {
++        const char *option = getenv("AD26_GDI_TILE");
++        const WCHAR *image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
++        const WCHAR *base = image ? wcsrchr(image, '\\') : NULL;
++        macdrv_ad26_gdi_tile_set_process(option && !strcmp(option, "1") && image &&
++                                       !wcsicmp(base ? base + 1 : image, u"X2.exe"));
++    }
++
+     macdrv_err_on = ERR_ON(macdrv);
+     if (macdrv_start_cocoa_app(NtGetTickCount()))
+     {
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -1635,6 +1635,8 @@
+                 event->mouse_button.x = floor(pt.x);
+                 event->mouse_button.y = floor(pt.y);
+                 event->mouse_button.time_ms = [self ticksForEventTime:[theEvent timestamp]];
++                if (type == NSEventTypeRightMouseDown && macdrv_ad26_gdi_tile_process_enabled())
++                    macdrv_ad26_gdi_tile_pending_down(theEvent, event->mouse_button.time_ms);
+ 
+                 [window.queue postEvent:event];
+ 
+--- a/dlls/winemac.drv/mouse.c
++++ b/dlls/winemac.drv/mouse.c
+@@ -877,6 +877,67 @@
+     macdrv_raise_modal_popup(popup);
+ }
+ 
++/* Metadata-only proof at the actual native right-down. No input messages,
++ * hit-test window procedures, or synthetic focus changes are sent. */
++static BOOL ad26_tile_class(HWND hwnd, const WCHAR *expected)
++{
++    WCHAR cls[96] = {0};
++    UNICODE_STRING name = {0, sizeof(cls), cls};
++    return hwnd && NtUserGetClassName(hwnd, FALSE, &name) && !wcsicmp(cls, expected);
++}
++static BOOL ad26_tile_same_process(HWND hwnd)
++{
++    DWORD pid = 0;
++    return hwnd && NtUserGetWindowThread(hwnd, &pid) && pid == GetCurrentProcessId();
++}
++static BOOL ad26_tile_sch_focus(HWND hwnd, HWND root)
++{
++    unsigned int i;
++    for (i = 0; hwnd && i < 16; i++)
++    {
++        if (!ad26_tile_same_process(hwnd)) return FALSE;
++        if (ad26_tile_class(hwnd, u"SchView")) return TRUE;
++        if (hwnd == root) return FALSE;
++        hwnd = NtUserGetAncestor(hwnd, GA_PARENT);
++    }
++    return FALSE;
++}
++static BOOL ad26_tile_exact_schematic(HWND hwnd, const macdrv_event *event)
++{
++    HWND root = hwnd ? NtUserGetAncestor(hwnd, GA_ROOT) : NULL, current, next, focus;
++    UINT dpi;
++    RECT rect;
++    POINT pt;
++    unsigned int depth;
++    if (!root || hwnd != root || !ad26_tile_same_process(root) ||
++        !ad26_tile_class(root, u"TDocumentForm") || !NtUserIsWindowEnabled(root)) return FALSE;
++    dpi = NtUserGetWinMonitorDpi(root, MDT_DEFAULT);
++    /* ChildWindowFromPointEx uses the calling thread's DPI. Refuse a
++     * differently scaled root/child instead of assuming coordinate identity. */
++    if (!dpi || NtUserGetDpiForWindow(root) != dpi) return FALSE;
++    for (current = root, depth = 0; current && depth < 16; depth++)
++    {
++        if (!ad26_tile_same_process(current) || !NtUserIsWindowVisible(current) ||
++            !NtUserIsWindowEnabled(current) || NtUserGetDpiForWindow(current) != dpi) return FALSE;
++        pt.x = event->mouse_button.x; pt.y = event->mouse_button.y;
++        NtUserMapWindowPoints(NULL, current, &pt, 1, dpi);
++        if (!NtUserGetClientRect(current, &rect, dpi) || !PtInRect(&rect, pt)) return FALSE;
++        next = NtUserChildWindowFromPointEx(current, pt.x, pt.y,
++                CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
++        if (!next) return FALSE;
++        if (next == current)
++        {
++            HWND parent = NtUserGetAncestor(current, GA_PARENT);
++            focus = get_focus();
++            return ad26_tile_class(current, u"SchView") && ad26_tile_same_process(parent) &&
++                ad26_tile_class(parent, u"TSCHView_GraphicalForm") && focus &&
++                NtUserGetAncestor(focus, GA_ROOT) == root && ad26_tile_sch_focus(focus, root);
++        }
++        current = next;
++    }
++    return FALSE;
++}
++
+ void macdrv_mouse_button(HWND hwnd, const macdrv_event *event)
+ {
+     UINT flags = 0;
+@@ -886,6 +947,14 @@
+           (event->mouse_button.pressed ? "pressed" : "released"),
+           event->mouse_button.x, event->mouse_button.y,
+           event->mouse_button.time_ms, (NtGetTickCount() - event->mouse_button.time_ms));
++
++    if (macdrv_ad26_gdi_tile_process_enabled() && event->mouse_button.button == 1 && event->mouse_button.pressed)
++    {
++        DWORD error = RtlGetLastWin32Error();
++        BOOL exact = ad26_tile_exact_schematic(hwnd, event);
++        RtlSetLastWin32Error(error);
++        macdrv_ad26_gdi_tile_confirm(event->window, event->mouse_button.time_ms, exact);
++    }
+ 
+     /* Cocoa can finish raising a clicked disabled owner after the down has
+      * been handled. Restore its blocking dialog on release as well. */
+--- a/dlls/winemac.drv/cocoa_schematicpan.m
++++ b/dlls/winemac.drv/cocoa_schematicpan.m
+@@ -22,6 +22,7 @@
+ #include <string.h>
+ #include "macdrv_cocoa.h"
+ #import "cocoa_window.h"
++#include "ad26_gdi_tile_policy.h"
+ 
+ /* Only the verified 11.16 copy hook supplies these records. The surface's
+  * actual pixel pointer must match before a record can reach its Cocoa view.
+@@ -54,6 +55,100 @@
+     return __atomic_load_n(&preview_active, __ATOMIC_ACQUIRE);
+ }
+ static uint64_t finish_sequence, generation;
++
++/* Independent, exact native-gesture gate for dirty tiles. All object state
++ * below is AppKit-main-thread-only. Only the immutable process flag crosses
++ * threads; the native confirmation is posted to the main queue. */
++static int ad26_tile_process;
++static NSWindow *ad26_tile_pending_window;
++static unsigned long ad26_tile_pending_ticks;
++static NSView *ad26_tile_view; /* non-owning, cleared by view teardown */
++
++void macdrv_ad26_gdi_tile_set_process(int enabled)
++{
++    __atomic_store_n(&ad26_tile_process, enabled, __ATOMIC_RELEASE);
++}
++int macdrv_ad26_gdi_tile_process_enabled(void)
++{
++    return __atomic_load_n(&ad26_tile_process, __ATOMIC_ACQUIRE);
++}
++static bool ad26_tile_visible_root(NSWindow *window)
++{
++    return [window isKindOfClass:[WineWindow class]] && ![(WineWindow *)window disabled] &&
++           ![(WineWindow *)window noForeground] && [window isVisible] && ![window isMiniaturized] &&
++           ![window inLiveResize];
++}
++static bool ad26_tile_no_modifiers(NSUInteger flags)
++{
++    return !(flags & (NSEventModifierFlagShift | NSEventModifierFlagControl |
++                      NSEventModifierFlagOption | NSEventModifierFlagCommand));
++}
++static void ad26_tile_clear_pending(void)
++{
++    [ad26_tile_pending_window release]; ad26_tile_pending_window = nil;
++    ad26_tile_pending_ticks = 0;
++}
++static void ad26_tile_end(bool restore)
++{
++    NSView *finished = ad26_tile_view;
++    ad26_tile_view = nil;
++    if (restore && finished && macdrv_ad26_gdi_tile_has_backing(finished))
++        [finished setNeedsDisplay:YES];
++}
++void macdrv_ad26_gdi_tile_cancel_view(id view, bool restore)
++{
++    if (!macdrv_ad26_gdi_tile_process_enabled()) return;
++    if (ad26_tile_pending_window.contentView == view) ad26_tile_clear_pending();
++    if (ad26_tile_view == view) ad26_tile_end(restore);
++}
++void macdrv_ad26_gdi_tile_pending_down(id object, unsigned long ticks)
++{
++    NSEvent *event = object;
++    NSWindow *window = event.window;
++    NSView *view = window.contentView;
++    if (!macdrv_ad26_gdi_tile_process_enabled()) return;
++    ad26_tile_clear_pending(); ad26_tile_end(true);
++    if (event.type != NSEventTypeRightMouseDown || !ad26_tile_no_modifiers(event.modifierFlags) ||
++        !ad26_tile_visible_root(window) || !view ||
++        !CGRectContainsPoint(view.layer.bounds, [view convertPoint:event.locationInWindow fromView:nil])) return;
++    ad26_tile_pending_window = [window retain]; ad26_tile_pending_ticks = ticks;
++}
++void macdrv_ad26_gdi_tile_confirm(macdrv_window native, unsigned long ticks, int exact_schematic)
++{
++    WineWindow *window = (WineWindow *)native;
++    if (!macdrv_ad26_gdi_tile_process_enabled()) return;
++    dispatch_async(dispatch_get_main_queue(), ^{
++        NSView *view = window.contentView;
++        bool same_root = ad26_tile_pending_window && ad26_tile_pending_window == window;
++        bool same_ticks = same_root && ad26_tile_pending_ticks == ticks;
++        bool backing = view && (view.layer.contents || macdrv_ad26_gdi_tile_has_backing(view));
++        if (ad26_tile_gesture_allowed(macdrv_ad26_gdi_tile_process_enabled(), exact_schematic,
++                same_root, same_ticks, !!([NSEvent pressedMouseButtons] & 2),
++                ad26_tile_no_modifiers([NSEvent modifierFlags]), ad26_tile_visible_root(window),
++                backing, macdrv_altium_pan_preview_active()))
++            ad26_tile_view = view;
++        if (same_ticks) ad26_tile_clear_pending();
++    });
++}
++bool macdrv_ad26_gdi_tile_allowed(id object)
++{
++    return macdrv_ad26_gdi_tile_process_enabled() && ad26_tile_view == object &&
++        ad26_tile_visible_root([object window]) && !!([NSEvent pressedMouseButtons] & 2) &&
++        ad26_tile_no_modifiers([NSEvent modifierFlags]) && !macdrv_altium_pan_preview_active();
++}
++static void ad26_tile_event(NSEvent *event)
++{
++    NSEventType type = event.type;
++    if (!macdrv_ad26_gdi_tile_process_enabled()) return;
++    if (!ad26_tile_no_modifiers(event.modifierFlags) || type == NSEventTypeRightMouseDown ||
++        type == NSEventTypeRightMouseUp || type == NSEventTypeKeyDown || type == NSEventTypeScrollWheel ||
++        type == NSEventTypeLeftMouseDown || type == NSEventTypeOtherMouseDown ||
++        (type == NSEventTypeMouseMoved && !([NSEvent pressedMouseButtons] & 2)) ||
++        (type == NSEventTypeRightMouseDragged && ad26_tile_view && event.window != ad26_tile_view.window))
++    {
++        ad26_tile_clear_pending(); ad26_tile_end(true);
++    }
++}
+ 
+ static pthread_once_t enabled_once = PTHREAD_ONCE_INIT;
+ static BOOL pan_enabled;
+@@ -508,6 +603,7 @@
+                                  NSEventModifierFlagOption | NSEventModifierFlagCommand;
+     uint64_t current_generation;
+ 
++    ad26_tile_event(event);
+     if (!enabled()) return;
+     if (event.modifierFlags & modifiers)
+     {
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -29,6 +29,7 @@
+ #import "cocoa_window.h"
+ 
+ #include "macdrv_cocoa.h"
++#include "ad26_gdi_tile_policy.h"
+ #import "cocoa_app.h"
+ #import "cocoa_event.h"
+ #import "cocoa_opengl.h"
+@@ -386,6 +387,15 @@
+     CGRect surfaceRect;
+     CGImageRef colorImage;
+     CGImageRef shapeImage;
++    CGRect shapeRect;  /* the shape, when it is a plain rectangle; otherwise null */
++    CALayer *ad26TileHost;
++    NSMutableArray *ad26TileLayers;
++    CGRect ad26TileBounds, ad26TileDirty, ad26TileCrop, ad26TileSurface;
++    CGDataProviderRef ad26TileProvider;
++    size_t ad26TileImageWidth, ad26TileImageHeight;
++    CGBitmapInfo ad26TileBitmapInfo;
++    CGFloat ad26TileScale;
++    BOOL ad26TileDirtyValid, ad26TileDirtyAll, ad26TileRestoreRetried;
+ 
+     NSMutableArray* glContexts;
+     NSMutableArray* pendingGlContexts;
+@@ -414,6 +424,9 @@
+ - (void)noteOpaqueClientPaint:(CGRect)rect;
+ - (void)finishRetiredClient:(WineContentView *)view;
+ - (void)commitClientBacking;
++- (void)ad26NoteTileDirty:(CGRect)dirty;
++- (void)ad26DropTiles;
++- (BOOL)ad26HasTileBacking;
+ 
+     - (void) addGLContext:(WineOpenGLContext*)context;
+     - (void) removeGLContext:(WineOpenGLContext*)context;
+@@ -538,7 +551,9 @@
+ 
+     - (void) dealloc
+     {
++        macdrv_ad26_gdi_tile_cancel_view(self, false);
+         macdrv_altium_pan_cancel_view(self);
++        [self ad26DropTiles];
+         [markedText release];
+         [glContexts release];
+         [pendingGlContexts release];
+@@ -559,11 +574,159 @@
+         return YES /*!_everHadGLContext*/;
+     }
+ 
++    /* Only an exact, verified AD26 schematic right-pan can enter this path.
++     * Preserve the native full-image path outside it. A shaped image is
++     * supported only via the existing verified symmetric rectangle crop. */
++    - (BOOL)ad26HasTileBacking
++    {
++        return ad26TileHost && ad26TileHost.superlayer == self.layer && ad26TileLayers.count && colorImage;
++    }
++
++    - (void)ad26DropTiles
++    {
++        if (!ad26TileHost) return;
++        [ad26TileHost removeFromSuperlayer]; [ad26TileHost release]; ad26TileHost = nil;
++        [ad26TileLayers release]; ad26TileLayers = nil;
++        if (ad26TileProvider) { CGDataProviderRelease(ad26TileProvider); ad26TileProvider = NULL; }
++        ad26TileDirtyValid = ad26TileDirtyAll = ad26TileRestoreRetried = NO;
++    }
++
++    - (void)ad26NoteTileDirty:(CGRect)dirty
++    {
++        if (!ad26TileHost) return; /* entering tile mode always rebuilds the entire crop */
++        ad26TileRestoreRetried = NO; /* a fresh source update allows one new restore retry */
++        if (CGRectIsNull(dirty) || CGRectIsInfinite(dirty) || CGRectIsEmpty(dirty) ||
++            !isfinite(dirty.origin.x) || !isfinite(dirty.origin.y) ||
++            !isfinite(dirty.size.width) || !isfinite(dirty.size.height))
++        { ad26TileDirtyAll = YES; return; }
++        if (!ad26TileDirtyValid) { ad26TileDirty = dirty; ad26TileDirtyValid = YES; }
++        else ad26TileDirty = CGRectUnion(ad26TileDirty, dirty);
++    }
++
++    /* 0: use native full-image path; 1: tiles updated; 2: dirty rect was
++     * outside the real crop, so retain current backing without acknowledging
++     * a newly drawn frame. */
++    - (int)ad26UpdateTiles:(WineWindow *)window layer:(CALayer *)layer pixelRect:(CGRect)pixelRect
++                  crop:(CGRect)crop cropped:(BOOL)cropped
++    {
++        struct ad26_tile_geometry geometry;
++        CGDataProviderRef provider;
++        CGFloat scale;
++        CGRect area, dirtyPx;
++        BOOL rebuild;
++        NSMutableDictionary *updates;
++        uint32_t row, col;
++        if (!macdrv_ad26_gdi_tile_allowed(self)) return 0;
++        if (!colorImage || retiredClients.count || (shapeImage && !cropped) ||
++            window.usePerPixelAlpha || window.shapeChangedSinceLastDraw ||
++            CGImageGetAlphaInfo(colorImage) != kCGImageAlphaNoneSkipFirst ||
++            CGImageGetBitsPerComponent(colorImage) != 8 || CGImageGetBitsPerPixel(colorImage) != 32 ||
++            (CGImageGetBitmapInfo(colorImage) & kCGBitmapByteOrderMask) != kCGBitmapByteOrder32Little ||
++            !CGImageGetColorSpace(colorImage) || CGColorSpaceGetModel(CGImageGetColorSpace(colorImage)) != kCGColorSpaceModelRGB)
++            return 0;
++        scale = layer.contentsScale;
++        area = cropped ? crop : pixelRect;
++        if (pixelRect.origin.x != 0 || pixelRect.origin.y != 0 || scale != (retina_on ? 2.0 : 1.0) ||
++            !isfinite(pixelRect.size.width) || !isfinite(pixelRect.size.height) ||
++            !isfinite(area.origin.x) || !isfinite(area.origin.y) ||
++            !isfinite(area.size.width) || !isfinite(area.size.height) ||
++            !CGRectEqualToRect(CGRectIntegral(pixelRect), pixelRect) ||
++            !CGRectEqualToRect(CGRectIntegral(area), area) ||
++            pixelRect.size.width <= 0 || pixelRect.size.height <= 0 ||
++            pixelRect.size.width > 8192 || pixelRect.size.height > 8192 ||
++            area.origin.x < 0 || area.origin.y < 0 || area.size.width <= 0 || area.size.height <= 0 ||
++            !CGRectContainsRect(pixelRect, area) ||
++            !CGRectContainsRect(CGRectMake(0, 0, CGImageGetWidth(colorImage), CGImageGetHeight(colorImage)), area) ||
++            !ad26_tile_geometry_init(&geometry, (uint32_t)pixelRect.size.width, (uint32_t)pixelRect.size.height,
++                (uint32_t)area.origin.x, (uint32_t)area.origin.y, (uint32_t)area.size.width, (uint32_t)area.size.height,
++                (unsigned)scale, layer.geometryFlipped)) return 0;
++        provider = CGImageGetDataProvider(colorImage);
++        if (!provider) return 0;
++        rebuild = !ad26TileHost || ad26TileHost.superlayer != layer || !CGRectEqualToRect(ad26TileBounds, layer.bounds) ||
++            !CGRectEqualToRect(ad26TileCrop, area) || !CGRectEqualToRect(ad26TileSurface, surfaceRect) ||
++            scale != ad26TileScale || ad26TileProvider != provider ||
++            ad26TileImageWidth != CGImageGetWidth(colorImage) || ad26TileImageHeight != CGImageGetHeight(colorImage) ||
++            ad26TileBitmapInfo != CGImageGetBitmapInfo(colorImage);
++        dirtyPx = area;
++        if (!rebuild && ad26TileDirtyValid && !ad26TileDirtyAll)
++        {
++            CGRect d = ad26TileDirty;
++            dirtyPx = CGRectIntegral(CGRectMake(d.origin.x * scale, d.origin.y * scale,
++                                                d.size.width * scale, d.size.height * scale));
++        }
++        /* Create every required image before changing visible layers. On
++         * failure, leave the existing backing available for atomic fallback. */
++        updates = [NSMutableDictionary dictionary];
++        if (!updates) return 0;
++        for (row = 0; row < geometry.rows; row++) for (col = 0; col < geometry.cols; col++)
++        {
++            struct ad26_tile_piece piece;
++            CGRect tile;
++            CGImageRef image;
++            if (!ad26_tile_piece_at(&geometry, col, row, &piece)) return 0;
++            tile = CGRectMake(piece.x, piece.y, piece.width, piece.height);
++            if (!rebuild && !CGRectIntersectsRect(dirtyPx, tile)) continue;
++            image = CGImageCreateWithImageInRect(colorImage, tile);
++            if (!image) return 0;
++            [updates setObject:(id)image forKey:@(row * geometry.cols + col)];
++            CGImageRelease(image);
++        }
++        if (!rebuild && !updates.count)
++        {
++            ad26TileDirtyValid = ad26TileDirtyAll = NO;
++            return 2;
++        }
++        if (rebuild)
++        {
++            /* Build an entire replacement host off-tree before attaching it.
++             * Keep the old host/full image in place until the transaction. */
++            CALayer *host = [[CALayer alloc] init];
++            NSMutableArray *children = [[NSMutableArray alloc] initWithCapacity:geometry.cols * geometry.rows];
++            if (!host || !children) { [host release]; [children release]; return 0; }
++            [CATransaction begin]; [CATransaction setDisableActions:YES];
++            host.frame = CGRectMake(geometry.x / scale, geometry.y / scale,
++                                    geometry.width / scale, geometry.height / scale);
++            host.geometryFlipped = layer.geometryFlipped; host.masksToBounds = YES;
++            for (row = 0; row < geometry.rows; row++) for (col = 0; col < geometry.cols; col++)
++            {
++                struct ad26_tile_piece piece;
++                CALayer *child = [CALayer layer];
++                if (!child || !ad26_tile_piece_at(&geometry, col, row, &piece))
++                { [host release]; [children release]; [CATransaction commit]; return 0; }
++                child.contentsScale = scale; child.contentsGravity = kCAGravityResize;
++                child.geometryFlipped = layer.geometryFlipped; child.anchorPoint = CGPointZero;
++                child.minificationFilter = layer.minificationFilter; child.magnificationFilter = layer.magnificationFilter;
++                child.bounds = CGRectMake(0, 0, piece.width / scale, piece.height / scale);
++                child.position = CGPointMake(piece.host_x / scale, piece.host_y / scale);
++                child.contents = updates[@(row * geometry.cols + col)];
++                [host addSublayer:child]; [children addObject:child];
++            }
++            [self ad26DropTiles]; ad26TileHost = host; ad26TileLayers = children;
++            ad26TileBounds = layer.bounds; ad26TileScale = scale; ad26TileCrop = area; ad26TileSurface = surfaceRect;
++            ad26TileProvider = CGDataProviderRetain(provider);
++            ad26TileImageWidth = CGImageGetWidth(colorImage); ad26TileImageHeight = CGImageGetHeight(colorImage);
++            ad26TileBitmapInfo = CGImageGetBitmapInfo(colorImage);
++            [layer insertSublayer:ad26TileHost atIndex:0];
++        }
++        else
++        {
++            [CATransaction begin]; [CATransaction setDisableActions:YES];
++            for (NSNumber *key in updates)
++                ((CALayer *)ad26TileLayers[key.unsignedIntegerValue]).contents = updates[key];
++        }
++        layer.contents = nil; layer.position = surfaceRect.origin;
++        ad26TileDirtyValid = ad26TileDirtyAll = ad26TileRestoreRetried = NO;
++        [CATransaction commit];
++        return 1;
++    }
++
+     - (void) updateLayer
+     {
+         WineWindow* window = (WineWindow*)[self window];
+         CGImageRef image, maskedImage;
+-        CGRect imageRect;
++        CGRect imageRect, crop = CGRectNull;
++        BOOL cropped = NO;
++        int tile_result = 0;
+         CALayer* layer = [self layer];
+ 
+         if ([window contentView] != self)
+@@ -578,15 +741,46 @@
+         imageRect.size.width *= layer.contentsScale;
+         imageRect.size.height *= layer.contentsScale;
+ 
++        /* Only the opted-in exact native gesture can use the rectangular
++         * proof. Stock AD's full mask/image route remains unchanged for
++         * ordinary updates, arbitrary masks, other editors and apps. */
++        if (macdrv_ad26_gdi_tile_allowed(self))
++        {
++            crop = shapeImage && !CGRectIsNull(shapeRect) ? CGRectIntersection(shapeRect, imageRect) : CGRectNull;
++            cropped = !CGRectIsEmpty(crop) &&
++                fabs((CGRectGetMinX(crop) - CGRectGetMinX(imageRect)) - (CGRectGetMaxX(imageRect) - CGRectGetMaxX(crop))) < 1 &&
++                fabs((CGRectGetMinY(crop) - CGRectGetMinY(imageRect)) - (CGRectGetMaxY(imageRect) - CGRectGetMaxY(crop))) < 1;
++            tile_result = [self ad26UpdateTiles:window layer:layer pixelRect:imageRect crop:crop cropped:cropped];
++        }
++        if (tile_result == 2) return;
++        if (tile_result == 1)
++        {
++            [self commitClientBacking];
++            macdrv_altium_pan_draw(self);
++            [window windowDidDrawContent];
++            if (shapeImage) { window.shapeChangedSinceLastDraw = FALSE; [window invalidateShadow]; }
++            return;
++        }
+         maskedImage = shapeImage ? CGImageCreateWithMask(colorImage, shapeImage)
+                                  : CGImageRetain(colorImage);
+-        image = CGImageCreateWithImageInRect(maskedImage, imageRect);
++        image = maskedImage ? CGImageCreateWithImageInRect(maskedImage, imageRect) : NULL;
+         CGImageRelease(maskedImage);
+ 
+         if (image)
+         {
+-            layer.position = surfaceRect.origin;
+-            layer.contents = (id)image;
++            if (ad26TileHost)
++            {
++                [CATransaction begin]; [CATransaction setDisableActions:YES];
++                layer.position = surfaceRect.origin;
++                layer.contents = (id)image;
++                [self ad26DropTiles];
++                [CATransaction commit];
++            }
++            else
++            {
++                layer.position = surfaceRect.origin;
++                layer.contents = (id)image;
++            }
+             [self commitClientBacking];
+             macdrv_altium_pan_draw(self);
+             CFRelease(image);
+@@ -600,6 +794,13 @@
+                 window.shapeChangedSinceLastDraw = FALSE;
+                 [window invalidateShadow];
+             }
++        }
++        else if (ad26TileHost && !ad26TileRestoreRetried)
++        {
++            /* Keep the last complete backing; one bounded retry, later
++             * actual source updates permit another retry. */
++            ad26TileRestoreRetried = YES;
++            [self setNeedsDisplay:YES];
+         }
+     }
+ 
+@@ -713,8 +914,9 @@
+         colorImage = CGImageRetain(image);
+     }
+ 
+-    - (void) setShapeImage:(CGImageRef)image
+-    {
++    - (void) setShapeImage:(CGImageRef)image rect:(CGRect)rect
++    {
++        shapeRect = rect;
+         CGImageRelease(shapeImage);
+         shapeImage = CGImageRetain(image);
+     }
+@@ -906,6 +1108,7 @@
+     {
+         double scale = mode ? 0.5 : 2.0;
+         NSRect frame = self.frame;
++        macdrv_ad26_gdi_tile_cancel_view(self, true);
+         frame.origin.x *= scale;
+         frame.origin.y *= scale;
+         frame.size.width *= scale;
+@@ -2312,7 +2515,11 @@
+         if (disabled != newValue)
+         {
+             disabled = newValue;
+-            if (disabled) macdrv_altium_pan_cancel_view(self.contentView);
++            if (disabled)
++            {
++                macdrv_ad26_gdi_tile_cancel_view(self.contentView, true);
++                macdrv_altium_pan_cancel_view(self.contentView);
++            }
+             [self adjustFeaturesForState];
+         }
+     }
+@@ -3320,6 +3527,7 @@
+     - (void)windowDidMiniaturize:(NSNotification *)notification
+     {
+         macdrv_event* event;
++        macdrv_ad26_gdi_tile_cancel_view(self.contentView, true);
+ 
+         if (fullscreen && [self isOnActiveSpace])
+             [[WineApplicationController sharedController] updateFullscreenWindows];
+@@ -3339,6 +3547,7 @@
+     - (void)windowDidResignKey:(NSNotification *)notification
+     {
+         macdrv_event* event;
++        macdrv_ad26_gdi_tile_cancel_view(self.contentView, true);
+ 
+         if (causing_becomeKeyWindow) return;
+ 
+@@ -3415,6 +3624,7 @@
+         WineWindow* child;
+ 
+         if (fakingClose) return;
++        macdrv_ad26_gdi_tile_cancel_view(self.contentView, false);
+         if (latentParentWindow)
+         {
+             [latentParentWindow->latentChildWindows removeObjectIdenticalTo:self];
+@@ -3855,6 +4065,11 @@
+  * Push a window surface color pixel update in a specified rect (in non-client
+  * area coordinates).
+  */
++bool macdrv_ad26_gdi_tile_has_backing(id view)
++{
++    return [view isKindOfClass:[WineContentView class]] && [(WineContentView *)view ad26HasTileBacking];
++}
++
+ void macdrv_window_set_color_image(macdrv_window w, CGImageRef image, CGRect rect, CGRect dirty, CGRect paint,
+                                     const struct macdrv_altium_pan_frame *frame)
+ {
+@@ -3869,6 +4084,7 @@
+         WineContentView *view = [window contentView];
+ 
+         [view setColorImage:image];
++        if (macdrv_ad26_gdi_tile_process_enabled()) [view ad26NoteTileDirty:cgrect_mac_from_win(dirty)];
+         [view noteOpaqueClientPaint:cgrect_mac_from_win(paint)];
+         macdrv_altium_pan_set_frame(view, &pan_frame);
+         [view setSurfaceRect:cgrect_mac_from_win(rect)];
+@@ -3883,7 +4099,7 @@
+ /***********************************************************************
+  *              macdrv_window_set_shape_image
+  */
+-void macdrv_window_set_shape_image(macdrv_window w, CGImageRef image)
++void macdrv_window_set_shape_image(macdrv_window w, CGImageRef image, CGRect exactRect)
+ {
+ @autoreleasepool
+ {
+@@ -3894,7 +4110,7 @@
+     OnMainThreadAsync(^{
+         WineContentView *view = [window contentView];
+ 
+-        [view setShapeImage:image];
++        [view setShapeImage:image rect:exactRect];
+         [view setNeedsDisplay:true];
+         [window checkTransparency];
+ 
+--- a/dlls/winemac.drv/surface.c
++++ b/dlls/winemac.drv/surface.c
+@@ -28,6 +28,7 @@
+ 
+ #include "macdrv.h"
+ #include "winuser.h"
++#include "ad26_gdi_tile_policy.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(bitblt);
+ 
+@@ -103,7 +104,7 @@
+     if (shape_changed)
+     {
+         if (!shape_bits)
+-            macdrv_window_set_shape_image(surface->window, NULL);
++            macdrv_window_set_shape_image(surface->window, NULL, CGRectNull);
+         else
+         {
+             const BYTE *src = shape_bits;
+@@ -111,6 +112,7 @@
+             CGImageRef image;
+             BYTE *dst;
+             UINT i;
++            CGRect exactRect = CGRectNull;
+ 
+             if (!(provider = data_provider_create(shape_info->bmiHeader.biSizeImage, (void **)&dst))) return TRUE;
+             for (i = 0; i < shape_info->bmiHeader.biSizeImage; i++) dst[i] = ~src[i]; /* CGImage mask bits are inverted */
+@@ -120,7 +122,20 @@
+                                       provider, NULL, retina_on);
+             CGDataProviderRelease(provider);
+ 
+-            macdrv_window_set_shape_image(surface->window, image);
++            /* The stock mask is still applied outside a verified gesture.
++             * Compute a rectangular proof only for the exact opted-in X2 process. */
++            if (macdrv_ad26_gdi_tile_process_enabled() && shape_info->bmiHeader.biBitCount == 1 &&
++                shape_info->bmiHeader.biWidth > 0 && shape_info->bmiHeader.biHeight != 0 &&
++                shape_info->bmiHeader.biHeight != INT32_MIN)
++            {
++                struct ad26_shape_rect bounds;
++                UINT width = shape_info->bmiHeader.biWidth, height = abs(shape_info->bmiHeader.biHeight);
++                if (width >= 900 && height >= 500 &&
++                    ad26_shape_exact_rectangle(src, shape_info->bmiHeader.biSizeImage, width, height,
++                        shape_info->bmiHeader.biSizeImage / height, &bounds))
++                    exactRect = CGRectMake(bounds.x, bounds.y, bounds.width, bounds.height);
++            }
++            macdrv_window_set_shape_image(surface->window, image, exactRect);
+             CGImageRelease(image);
+         }
+     }
+--- /dev/null
++++ b/dlls/winemac.drv/ad26_gdi_tile_policy.h
+@@ -0,0 +1,96 @@
++/* Circumstances and coordinate policy for the opt-in Altium 26 GDI tile path.
++ * Pure integer geometry, shared with standalone tests. No renderer state. */
++#ifndef __AD26_GDI_TILE_POLICY_H
++#define __AD26_GDI_TILE_POLICY_H
++#include <stdbool.h>
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++
++#define AD26_TILE_WIDTH 1024u
++#define AD26_TILE_HEIGHT 512u
++struct ad26_tile_geometry
++{
++    uint32_t full_width, full_height, x, y, width, height, cols, rows;
++};
++struct ad26_tile_piece { uint32_t x, y, width, height, host_x, host_y; };
++
++static inline bool ad26_tile_geometry_init(struct ad26_tile_geometry *g,
++    uint32_t full_width, uint32_t full_height, uint32_t x, uint32_t y,
++    uint32_t width, uint32_t height, unsigned scale, bool flipped)
++{
++    if (!g || !flipped || (scale != 1 && scale != 2) ||
++        full_width > 8192 || full_height > 8192 || width < 900 || height < 500 ||
++        x > full_width || y > full_height || width > full_width - x || height > full_height - y ||
++        x != full_width - x - width || y != full_height - y - height)
++        return false;
++    *g = (struct ad26_tile_geometry){full_width, full_height, x, y, width, height,
++        (width + AD26_TILE_WIDTH - 1) / AD26_TILE_WIDTH,
++        (height + AD26_TILE_HEIGHT - 1) / AD26_TILE_HEIGHT};
++    return true;
++}
++static inline bool ad26_tile_piece_at(const struct ad26_tile_geometry *g,
++    uint32_t col, uint32_t row, struct ad26_tile_piece *piece)
++{
++    uint32_t px, py, w, h;
++    if (!g || !piece || col >= g->cols || row >= g->rows) return false;
++    px = col * AD26_TILE_WIDTH; py = row * AD26_TILE_HEIGHT;
++    w = g->width - px < AD26_TILE_WIDTH ? g->width - px : AD26_TILE_WIDTH;
++    h = g->height - py < AD26_TILE_HEIGHT ? g->height - py : AD26_TILE_HEIGHT;
++    /* CGImage crop uses top-down source pixels. In the verified flipped
++     * AppKit root, child CALayer positions still use this bottom-up row
++     * offset (tested on the actual CM schematic (same source orientation; AD26 GUI check required) viewport). */
++    *piece = (struct ad26_tile_piece){g->x + px, g->y + py, w, h, px, g->height - py - h};
++    return true;
++}
++static inline bool ad26_tile_gesture_allowed(bool enabled, bool exact_native,
++    bool same_root, bool same_ticks, bool right_down, bool no_modifiers,
++    bool root_visible, bool has_backing, bool preview_active)
++{
++    return enabled && exact_native && same_root && same_ticks && right_down &&
++           no_modifiers && root_visible && has_backing && !preview_active;
++}
++
++struct ad26_shape_rect { uint32_t x, y, width, height; };
++static inline bool ad26_shape_bit(const uint8_t *row, uint32_t x)
++{
++    return (row[x / 8] & (0x80u >> (x % 8))) != 0;
++}
++static inline bool ad26_shape_equal(const uint8_t *a, const uint8_t *b, uint32_t width)
++{
++    uint32_t bytes = width / 8, remaining = width % 8;
++    if (memcmp(a, b, bytes)) return false;
++    return !remaining || !((a[bytes] ^ b[bytes]) & (0xffu << (8 - remaining)));
++}
++/* Proof over every visible 1bpp mask bit, excluding unused stride/padding
++ * bits. Refuse nonrectangular, empty, malformed, oversized masks. The
++ * actual tile geometry later also requires exact symmetric crop margins. */
++static inline bool ad26_shape_exact_rectangle(const uint8_t *data, size_t size,
++    uint32_t width, uint32_t height, size_t stride, struct ad26_shape_rect *out)
++{
++    uint32_t top, bottom, left=0, right, x, y;
++    const uint8_t *row;
++    if (!data || !out || !width || !height || width > 8192 || height > 8192 ||
++        stride < (width + 7u) / 8u || stride > size / height) return false;
++    for (top = 0; top < height; top++)
++    {
++        row = data + (size_t)top * stride;
++        for (left = 0; left < width && !ad26_shape_bit(row,left); left++) {}
++        if (left < width) break;
++    }
++    if (top == height) return false;
++    row = data + (size_t)top * stride;
++    for (right = left; right < width && ad26_shape_bit(row,right); right++) {}
++    for (x = right; x < width; x++) if (ad26_shape_bit(row,x)) return false;
++    bottom = height;
++    for (y = top + 1; y < height; y++)
++    {
++        const uint8_t *line = data + (size_t)y * stride;
++        if (ad26_shape_equal(line,row,width)) { if (bottom != height) return false; continue; }
++        for (x = 0; x < width; x++) if (ad26_shape_bit(line,x)) return false;
++        if (bottom == height) bottom = y;
++    }
++    *out=(struct ad26_shape_rect){left,top,right-left,bottom-top};
++    return true;
++}
++#endif
