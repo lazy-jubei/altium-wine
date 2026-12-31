@@ -17,3 +17,10 @@ modes. Set it back to 0 to return to the stock behavior. The separate
 AD26_AMD_VIA_SPLIT=1 opt-in is also off by default. Rebuilding the schematic
 profile from source requires the explicit build-patched-wine.sh
 --enable-ad26-schematic-review option; the ordinary build keeps it off.
+
+Additional production-shaped runtime QA: 40 native project-pane switches
+in five 15-second captures, 406 complete compositor samples, all light
+and zero dark episodes. At the 33rd eligible admission diagnostic
+logging capped as intended, but visual continuity admission continued
+without requiring a trace marker. This establishes behavior beyond the
+old 32-event diagnostic admission cap; it is not a universal guarantee.
