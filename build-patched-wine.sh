@@ -358,15 +358,20 @@ for t in $TARGETS; do
     atomic_runtime_file "$MODULES_DIR/$f" "$dst" || die "Copy $f failed"
     echo "  installed $f -> lib/wine/$rel"
 done
-if [ -e "$MODULES_DIR/comdlg32.dll" ] || [ -L "$MODULES_DIR/comdlg32.dll" ]; then
+if [ -e "$MODULES_DIR/comdlg32.dll" ] || [ -L "$MODULES_DIR/comdlg32.dll" ] ||
+   [ -e "$MODULES_DIR/shell32.dll" ] || [ -L "$MODULES_DIR/shell32.dll" ]; then
     . "$KIT_DIR/tools/ad-native-picker/release-payload.sh"
-    ad_native_open_verify_payload "$MODULES_DIR/comdlg32.dll" "$KIT_DIR/modules/ad-native-picker" &&
+    ad_native_open_verify_payload "$MODULES_DIR/comdlg32.dll" "$MODULES_DIR/shell32.dll" "$KIT_DIR/modules/ad-native-picker" &&
         ad_native_open_hash_matches "$STOCKW/x86_64-windows/comdlg32.dll" "$ad_native_open_stock_pe_sha" &&
-        (cd "$MODULES_DIR" && shasum -a 256 comdlg32.dll | grep -Fx -f - SHA256SUMS >/dev/null) ||
+        ad_native_open_hash_matches "$STOCKW/x86_64-windows/shell32.dll" "$ad_native_open_stock_shell_sha" &&
+        (cd "$MODULES_DIR" && shasum -a 256 comdlg32.dll | grep -Fx -f - SHA256SUMS >/dev/null &&
+        shasum -a 256 shell32.dll | grep -Fx -f - SHA256SUMS >/dev/null) ||
         die "Exact native Open module, helper or stock donor did not verify"
     atomic_runtime_file "$MODULES_DIR/comdlg32.dll" "$LIBW/x86_64-windows/comdlg32.dll" || die "Copy native Open module failed"
     ad_native_open_hash_matches "$LIBW/x86_64-windows/comdlg32.dll" "$ad_native_open_pe_sha" || die "Native Open module hash changed"
-    echo "  installed exact Open-only comdlg32.dll (x64)"
+    atomic_runtime_file "$MODULES_DIR/shell32.dll" "$LIBW/x86_64-windows/shell32.dll" || die "Copy native Open shell companion failed"
+    ad_native_open_hash_matches "$LIBW/x86_64-windows/shell32.dll" "$ad_native_open_shell_sha" || die "Native Open shell companion hash changed"
+    echo "  installed exact Open-only paired comdlg32.dll and shell32.dll (x64)"
 elif [ -d "$KIT_DIR/modules/ad-native-picker" ]; then
     warn "Kit has native Open helper but no matched module; retaining stock Windows dialog"
 fi
@@ -425,7 +430,7 @@ cp "$WINE_ROOT/VERSION" "$NEW/VERSION"
         x86_64-windows/gdiplus.dll i386-windows/gdiplus.dll x86_64-windows/ole32.dll i386-windows/ole32.dll x86_64-windows/msado15.dll i386-windows/msado15.dll i386-windows/d3dx9_43.dll i386-windows/kernelbase.dll i386-windows/d3d9.dll i386-windows/wined3d.dll x86_64-windows/wined3d.dll \
         x86_64-windows/wow64cpu.dll x86_64-windows/user32.dll x86_64-unix/ntdll.so ) | sed 's/^/  /'
     if [ -f "$MODULES_DIR/comdlg32.dll" ]; then
-        (cd "$LIBW" && shasum -a 256 x86_64-windows/comdlg32.dll) | sed 's/^/  /'
+        (cd "$LIBW" && shasum -a 256 x86_64-windows/comdlg32.dll x86_64-windows/shell32.dll) | sed 's/^/  /'
     fi
     ( cd "$BINW" && shasum -a 256 wineserver "$NATIVE_MODULE" "$READINESS_MODULE"
       for f in "$BROWSER_MODULE" $MODELS_MODULES; do
@@ -477,7 +482,8 @@ if [ -n "$EXPORT_DIR" ]; then
     done
     if [ -f "$MODULES_DIR/comdlg32.dll" ]; then
         atomic_runtime_file "$L/x86_64-windows/comdlg32.dll" "$EXPORT_DIR/comdlg32.dll" || die "Native Open module export failed"
-        export_modules="$export_modules comdlg32.dll"
+        atomic_runtime_file "$L/x86_64-windows/shell32.dll" "$EXPORT_DIR/shell32.dll" || die "Native Open shell companion export failed"
+        export_modules="$export_modules comdlg32.dll shell32.dll"
     fi
     cp "$PATCHED_ROOT/PATCHES" "$EXPORT_DIR/PATCHES"
     # shellcheck disable=SC2086

@@ -1,0 +1,92 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -154,6 +154,7 @@
+     BOOL native_stock_required;
+     BOOL native_in_type_callback, native_type_window_query;
+     BOOL native_interactive_save;
++    BOOL native_lazy_desktop_review;
+     HRESULT native_close_hr;
+ } FileDialogImpl;
+ 
+@@ -1997,6 +1998,11 @@
+     }
+ 
+     IExplorerBrowser_SetOptions(This->peb, EBO_SHOWFRAMES | EBO_NOBORDER);
++    /* Review-only per-instance UI hint, set before ExplorerBrowser creates
++     * its navigation tree. Stock shell32 ignores the property bag; the
++     * paired reviewed implementation only defers initial Desktop expansion. */
++    if (This->native_lazy_desktop_review)
++        IExplorerBrowser_SetPropertyBag(This->peb, L"WineAD26LazyDesktopRootReview");
+ 
+     hr = IExplorerBrowser_Initialize(This->peb, This->dlg_hwnd, &rc, NULL);
+     if(FAILED(hr))
+@@ -3419,6 +3425,12 @@
+         {
+             /* Explicit Windows-locations route (or unsupported action), not a
+              * successful native selection. Keep accepted browse/filter state. */
++            /* Only an explicit Windows choice from the already admitted exact
++             * modern Open profile; automatic/unsupported fallback stays vanilla. */
++            if (!This->native_fallback && !saving && !legacy && !interactive_save &&
++                GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP", enabled,
++                                        ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1')
++                This->native_lazy_desktop_review = TRUE;
+             if (!This->native_fallback && This->psi_folder)
+             {
+                 if (This->psi_setfolder) IShellItem_Release(This->psi_setfolder);
+@@ -3466,6 +3478,7 @@
+ 
+     if (This->native_interactive) return E_UNEXPECTED;
+     This->opendropdown_has_selection = FALSE;
++    This->native_lazy_desktop_review = FALSE;
+ 
+     hr = show_native_panel(This, hwndOwner, FALSE);
+     return hr == E_NOTIMPL ? create_dialog(This, hwndOwner) : hr;
+--- a/dlls/shell32/ebrowser.c
++++ b/dlls/shell32/ebrowser.c
+@@ -59,6 +59,7 @@
+     IInputObject      IInputObject_iface;
+     LONG ref;
+     BOOL destroyed;
++    BOOL ad_lazy_desktop_review;
+ 
+     HWND hwnd_main;
+     HWND hwnd_sv;
+@@ -614,7 +615,13 @@
+             IShellFolder_Release(psfdesktop);
+             if(SUCCEEDED(hr))
+             {
+-                hr = INameSpaceTreeControl2_AppendRoot(pnstc2, psi, SHCONTF_FOLDERS, NSTCRS_EXPANDED, NULL);
++                /* This does not remove the Desktop or change its permissions.
++                 * Its normal expando/selection and all enumeration semantics
++                 * remain; only the implicit initial TVE_EXPAND is deferred. */
++                if (This->ad_lazy_desktop_review)
++                    TRACE("AD26 lazy Desktop root review: initial expansion deferred.\n");
++                hr = INameSpaceTreeControl2_AppendRoot(pnstc2, psi, SHCONTF_FOLDERS,
++                    This->ad_lazy_desktop_review ? NSTCRS_VISIBLE : NSTCRS_EXPANDED, NULL);
+                 IShellItem_Release(psi);
+             }
+ 
+@@ -948,6 +955,23 @@
+ 
+     if(!pszPropertyBag)
+         return E_INVALIDARG;
++
++    /* Internal per-instance hint for paired exact modern Open review. Do not
++     * perturb any other property bag, late call, app, or non-review process. */
++    if (!This->hwnd_main && !lstrcmpW(pszPropertyBag, L"WineAD26LazyDesktopRootReview"))
++    {
++        WCHAR enabled[4], exe[MAX_PATH], *name;
++        DWORD len = GetModuleFileNameW(NULL, exe, ARRAY_SIZE(exe));
++        if (len && len < ARRAY_SIZE(exe))
++        {
++            name = wcsrchr(exe, L'\\');
++            name = name ? name + 1 : exe;
++            if (!lstrcmpiW(name, L"X2.EXE") &&
++                GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP", enabled,
++                                        ARRAY_SIZE(enabled)) == 1 && enabled[0] == L'1')
++                This->ad_lazy_desktop_review = TRUE;
++        }
++    }
+ 
+     /* FIXME: This method is currently useless as we don't save any
+      * settings anywhere, but at least one application breaks if we

@@ -1038,7 +1038,8 @@ ad26_native_open_clear() {
     unset WINE_MAC_FILE_DIALOG_HELPER WINE_MAC_FILE_DIALOG_INTERACTIVE \
         WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT WINE_MAC_FILE_DIALOG_RELEASE_PCB_ONLY \
         WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE WINE_MAC_FILE_DIALOG_INTERACTIVE_PCB_SAVE \
-        WINE_MAC_FILE_DIALOG_SAVE WINE_MAC_FILE_DIALOG_LEGACY
+        WINE_MAC_FILE_DIALOG_SAVE WINE_MAC_FILE_DIALOG_LEGACY \
+        WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP
 }
 ad26_native_open_configure() {
     ad26_native_open_clear
@@ -1050,12 +1051,19 @@ ad26_native_open_configure() {
     case "$major" in ''|*[!0-9]*) return 0;; esac
     [ "$major" -ge 15 ] || return 0
     . "$KIT_DIR/tools/ad-native-picker/release-payload.sh"
-    if ! ad_native_open_verify_payload "${WINE_BIN_DIR%/bin}/lib/wine/x86_64-windows/comdlg32.dll" "$helper"; then
+    if ! ad_native_open_verify_payload "${WINE_BIN_DIR%/bin}/lib/wine/x86_64-windows/comdlg32.dll" \
+        "${WINE_BIN_DIR%/bin}/lib/wine/x86_64-windows/shell32.dll" "$helper"; then
         warn "Exact native Open payload unavailable or unverified; keeping Windows dialog"
         return 0
     fi
     export WINE_MAC_FILE_DIALOG_HELPER="$helper/ad-native-picker"
     export WINE_MAC_FILE_DIALOG_INTERACTIVE=1 WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT=1
+    if ad_native_open_lazy_admitted "${AD26_NATIVE_OPEN_LAZY_DESKTOP:-0}" "$(uname -m)" \
+       "$(/usr/sbin/sysctl -n machdep.cpu.vendor 2>/dev/null || true)" \
+       "$(/usr/sbin/sysctl -in hw.optional.arm64 2>/dev/null || true)" \
+       "$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)"; then
+        export WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP=1
+    fi
 }
 run_editor() {
     ad26_native_open_clear

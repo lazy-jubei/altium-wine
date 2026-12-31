@@ -45,14 +45,15 @@ case "$VERSION" in *[!A-Za-z0-9._-]*) echo "Version may only use letters, digits
 OUT="${OUT:-$KIT_DIR/dist/$VERSION}"
 
 MODULE_FILES="altium-gdi-copy-arm64 altium-ui-ready.exe altium-browser-launch.exe ad26-models.dll ad26-models-loader.exe winemac.so win32u.so d2d1.dll dwrite.dll winhttp.dll gdiplus.dll gdiplus-i386.dll ole32.dll ole32-i386.dll msado15.dll msado15-i386.dll d3dx9_43-i386.dll kernelbase-i386.dll d3d9-i386.dll wined3d-i386.dll wined3d.dll wow64cpu.dll user32.dll ntdll.so wineserver SHA256SUMS"
-if [ -n "$NATIVE_OPEN_HELPER" ] || [ -n "$NATIVE_OPEN_SOURCE" ] || [ -e "$MODULES/comdlg32.dll" ] || [ -L "$MODULES/comdlg32.dll" ]; then
+if [ -n "$NATIVE_OPEN_HELPER" ] || [ -n "$NATIVE_OPEN_SOURCE" ] || [ -e "$MODULES/comdlg32.dll" ] || [ -L "$MODULES/comdlg32.dll" ] || [ -e "$MODULES/shell32.dll" ] || [ -L "$MODULES/shell32.dll" ]; then
     . "$KIT_DIR/tools/ad-native-picker/release-payload.sh"
     [ -n "$NATIVE_OPEN_HELPER" ] && [ -n "$NATIVE_OPEN_SOURCE" ] &&
-        ad_native_open_verify_payload "$MODULES/comdlg32.dll" "$NATIVE_OPEN_HELPER" &&
+        ad_native_open_verify_payload "$MODULES/comdlg32.dll" "$MODULES/shell32.dll" "$NATIVE_OPEN_HELPER" &&
         ad_native_open_hash_matches "$NATIVE_OPEN_SOURCE" "$ad_native_open_source_sha" &&
-        (cd "$MODULES" && shasum -a 256 comdlg32.dll | grep -Fx -f - SHA256SUMS >/dev/null) ||
+        (cd "$MODULES" && shasum -a 256 comdlg32.dll | grep -Fx -f - SHA256SUMS >/dev/null &&
+        shasum -a 256 shell32.dll | grep -Fx -f - SHA256SUMS >/dev/null) ||
         { echo "Missing or unverified exact native Open payload/source; refusing partial package" >&2; exit 1; }
-    MODULE_FILES="${MODULE_FILES% SHA256SUMS} comdlg32.dll SHA256SUMS"
+    MODULE_FILES="${MODULE_FILES% SHA256SUMS} comdlg32.dll shell32.dll SHA256SUMS"
 fi
 for f in $MODULE_FILES; do
     [ -f "$MODULES/$f" ] || { echo "$MODULES/$f missing (make it with build-patched-wine.sh --export)" >&2; exit 1; }

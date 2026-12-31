@@ -191,3 +191,31 @@ optional release includes the corresponding verified upstream Wine source
 archive as wine-11.16-native-open-source.tar.xz, these source patches, complete
 helper source and build recipe, and the repository's LGPL notice/license.
 The input resource donor is Wine, not a proprietary Altium file.
+
+
+### Review-only paired Open fallback Desktop deferral
+
+The next private QA candidate adds `tools/ad-native-picker/review-lazy-desktop-fallback.patch`
+after the exact Open-only chain, affecting only x86_64 `comdlg32` and `shell32`.
+Build with `tools/ad-native-picker/build-lazy-desktop-pair.py` against the exact
+reviewed Wine 11.16 source, configured matching objects, prior Open-only
+itemdlg.c and exact stock resource donors. The published runtime must pin
+both resulting modules and the unchanged signed helper together. The
+privacy-clean review artifacts have verified retained PE sections, resource
+IDs/languages/bytes (1146 and 3086), stock export ordinal/name manifests,
+imports/relocations and no new private path tokens. Shell32's four source
+labels were rebuilt using a deterministic public source-prefix mapping; then
+both modules' trailing debug data was stripped.
+
+`AD26_NATIVE_OPEN_LAZY_DESKTOP=0` is the default. Opt-in only on genuine Intel
+with the exact native Open payload, MacOS 15+ and `AD26_NATIVE_OPEN=1`.
+The stock dialog remains available. Only a helper-requested stock return4
+from the already-admitted modern Open profile defers initial Desktop root
+expansion; automatic helper refusal remains eager stock. Desktop stays
+visible and explicit expansion/selection still uses ordinary Wine. Synthetic
+actual GUI tests showed eager Desktop without the option, zero eager directory
+opens with it, explicit expansion and selection, successful Open and Cancel;
+a simulated helper result4 reached the real stock dialog, while result2 stayed
+stock. Real native button interaction and licensed CAD fallback have not yet
+been independently verified. This is not a confirmed fix for user Desktop I/O
+nor permission mediation; keep both options off as shipped until actual QA.

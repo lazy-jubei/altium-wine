@@ -1,6 +1,8 @@
 # Source-only verification for the exact macOS Open-only release payload.
 # A future helper or PE needs new review; no runtime digest override.
-ad_native_open_pe_sha=8971897838043d60d4ddbb8b90cdd72aeef7f8a758e22ffcfe34855ee7ed57f9
+ad_native_open_pe_sha=a733312ca3d837524955a4c76d4c51801af76a8fb088dd7a78e4a447ebdc85dd
+ad_native_open_shell_sha=ddedf74d1c1bbccfe384521f43bc504b420dcf35bbe80be71a3f3de9a26a8d09
+ad_native_open_stock_shell_sha=cc83ddebec22d7a2daa66ca46484d2f91c730ec13f4fa818229e8b44bf43b5ab
 ad_native_open_stock_pe_sha=2ea443c0e6d87365a5c20f7ce8f31644441e8914a06d3a4fd453e9256741193f
 ad_native_open_cli_sha=7d3dd15c3634db29f76e71f9e9d9bdd7de6080173868ee01c825aba3aa32ee77
 ad_native_open_app_sha=06cae33215a2e93b4cf838018e16a066a3e53f3dd1c6b8425d43f2d048811536
@@ -28,5 +30,12 @@ ad_native_open_verify_helper() {
 }
 ad_native_open_verify_payload() {
     ad_native_open_hash_matches "$1" "$ad_native_open_pe_sha" &&
-        ad_native_open_verify_helper "$2"
+        ad_native_open_hash_matches "$2" "$ad_native_open_shell_sha" &&
+        ad_native_open_verify_helper "$3"
+}
+
+# Separate default-off review gate. All values explicit for pure policy tests.
+ad_native_open_lazy_admitted() {
+    [ "$1" = 1 ] && [ "$2" = x86_64 ] && [ "$3" = GenuineIntel ] &&
+        [ "$4" != 1 ] && [ "$5" != 1 ]
 }
