@@ -6,7 +6,7 @@ configuration is **on by default only for the exact verified profile**: the defa
 `DXVK_AMD_MVK_DEPTH_TRANSITION_SPLIT=1` only through the verified native
 Intel Mac, AD26 26.12.2.9, DXVK launcher profile and exact verified RC2 D3D11/D3D10core binary pair. Other/custom/unverified pairs remain stock. The old internal variable is
 cleared; DXMT, AD17, Apple Silicon and the kit's other launch paths do not
-inherit either variable. The separate schematic opt-in is unchanged.
+inherit either variable. The separate schematic profile has its own verified Intel/driver admission and opt-out.
 
 The DXVK patch is generic, independent of executable identity or shader hashes,
 and requires the tested Navi21 adapter (PCI 1002:73bf), MoltenVK backend,

@@ -88,8 +88,9 @@ AD26_PARALLEL_MODELS="${AD26_PARALLEL_MODELS:-1}"
 # Reuse primitive geometry and batch solid Direct2D draws in source order.
 # The release includes an optional DXMT renderer for Altium 26 on Intel Macs.
 AD26_RENDERER="${AD26_RENDERER:-dxvk}"
-# Verified Intel/DXVK schematic tile+continuity profile (review build, opt-in).
-AD26_SCHEMATIC_IMPROVEMENTS="${AD26_SCHEMATIC_IMPROVEMENTS:-0}"
+# Schematic tile+continuity defaults on only for the exact verified Intel/DXVK
+# editor and release driver. Set 0 to retain the original behavior.
+AD26_SCHEMATIC_IMPROVEMENTS="${AD26_SCHEMATIC_IMPROVEMENTS-1}"
 # Exact verified Intel AD26 DXVK pair: guarded AMD Navi21/MoltenVK mitigation.
 # Default on for the verified profile; set 0 to keep original unsplit behavior.
 AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT-1}"

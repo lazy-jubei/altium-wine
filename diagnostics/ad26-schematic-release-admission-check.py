@@ -88,16 +88,17 @@ subprocess.run(["/usr/bin/clang",str(f),"-o",str(out/"intel")],check=True)
 subprocess.run([str(out/"intel")],check=True)
 script='''set -eu
 . "$1"
-set -- 1 x86_64 "" "" GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256"
+set -- 1 x86_64 "" "" GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256" "$AD26_SCHEMATIC_WINEMAC_SHA256"
 ad26_schematic_profile_allowed "$@"
-for n in 1 2 3 4 5 6 7 8 9; do
+for n in 1 2 3 4 5 6 7 8 9 10; do
     args=("$@"); args[$((n-1))]=unknown
     if ad26_schematic_profile_allowed "${args[@]}"; then exit 1; fi
 done
-! ad26_schematic_profile_allowed 0 x86_64 "" "" GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256"
-! ad26_schematic_profile_allowed 1 arm64 1 0 GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256"
-! ad26_schematic_profile_allowed 1 x86_64 1 1 GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256"
-! ad26_schematic_profile_allowed 1 x86_64 "" "" GenuineIntel dxmt 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256"
+deny() { if ad26_schematic_profile_allowed "$@"; then exit 1; fi; }
+deny 0 x86_64 "" "" GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256" "$AD26_SCHEMATIC_WINEMAC_SHA256"
+deny 1 arm64 1 0 GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256" "$AD26_SCHEMATIC_WINEMAC_SHA256"
+deny 1 x86_64 1 1 GenuineIntel dxvk 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256" "$AD26_SCHEMATIC_WINEMAC_SHA256"
+deny 1 x86_64 "" "" GenuineIntel dxmt 0 0 "$AD26_SCHEMATIC_PROFILE_SHA256" "$AD26_SCHEMATIC_WINEMAC_SHA256"
 export AD26_GDI_TILE=1 AD26_VISUAL_BINDER_CONTINUITY=1 AD26_TILE_CONTINUITY_COEXISTENCE=1 AD26_VISUAL_CONTINUITY_RELEASE_PROFILE=bad
 AD26_SCHEMATIC_IMPROVEMENTS=0 ad26_schematic_profile_configure /missing
 [ -z "${AD26_GDI_TILE:-}${AD26_VISUAL_BINDER_CONTINUITY:-}${AD26_TILE_CONTINUITY_COEXISTENCE:-}${AD26_VISUAL_CONTINUITY_RELEASE_PROFILE:-}" ]

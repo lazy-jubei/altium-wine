@@ -1,0 +1,51 @@
+# Default compatibility and performance profiles
+
+The configuration variables below select features; actual admission can also
+depend on editor, native architecture, the selected renderer, and verified
+runtime payload. A default of 1 is not a promise that every host supports
+the feature. Explicit 0 remains an opt-out; the installer preserves local
+configuration. The guarded schematic and AMD profile launchers also preserve
+an explicit environment 0 even if a local configuration says 1.
+
+## Default enabled, subject to applicable native guards
+
+- `AD26_SCHEMATIC_IMPROVEMENTS=1`: combined dirty-tile schematic panning and
+  visual continuity, **only** the verified native Intel Mac, exact AD26
+  26.12.2.9 X2 executable, DXVK, exact tested release winemac.so, no conflicting
+  readback/latch modes. Native compiled release admission checks remain in
+  place. Apple Silicon/Rosetta, AD17, other editor/driver builds and DXMT
+  keep their original behavior. This setting never changes account access.
+- `AD26_AMD_VIA_SPLIT=1`: existing RC3 policy, exact verified native
+  Intel/X2/DXVK pair, and the renderer's Navi21/MoltenVK, attachment, shader
+  and draw-state guards. Opt-out remains 0.
+- Existing AD26 defaults already enabled: `AD26_SRGB_WINDOWS`,
+  `AD26_RESTORE_CLICKED_WINDOW_ORDER`, `AD26_CEF_FALLBACK`,
+  `AD26_CEF_SOFTWARE_RENDERING`, `AD26_PARALLEL_MODELS`,
+  `AD26_D2D_PRIMITIVE_CACHE`, and `AD26_D2D_BATCH`.
+- Existing AD17 defaults already enabled: `AD17_CEF_SOFTWARE_RENDERING`,
+  `AD17_FAST_UPLOADS`, `AD17_FAST_UPLOAD_HINTS`,
+  `AD17_FAST_UP_DRAWS`, `AD17_SRGB_WINDOWS`, `AD17_PARALLEL_GDI`,
+  `AD17_SMOOTH_SCHEMATIC_PAN`, and `AD17_NATIVE_GDI`. These do not mean
+  every native implementation runs on every host.
+
+Keep `AD26_RENDERER=dxvk`, `AD26_WPF_HARDWARE=auto`, and
+`RETINA_MODE=auto`; these choices already reflect the existing supported
+renderer and capability checks, not a switch to force experimental modes.
+
+## Deliberately unchanged experiments and alternate workflows
+
+- `AD26_NATIVE_OPEN=0`: exact modern Open picker remains separately
+  opt-in. The canonical Windows-fallback result has not yet established
+  reliable visible stock dialog recovery in all cases; Save/legacy remain
+  stock and new host profiles need validation.
+- `AD17_DXVK=0` (when unset), `DWM_COMPOSITION_OFF=0` and alternative
+  graphics/debug modes remain explicit review or user choices. Do not force
+  tracing, alternate upload experiments, readback or handoff diagnostics.
+- Existing RAM mapping configuration is not changed by this schematic
+  profile. Separate lifecycle/hybrid storage experiments require their own
+  validation and policy decision before changing defaults.
+
+See the [schematic QA summary](graphics-v162-preview.md) and [AMD transition
+review](amd-mvk-depth-transition-preview.md) for test evidence and limits.
+The exact release-binary schematic guard is not a general cross-platform
+performance claim.

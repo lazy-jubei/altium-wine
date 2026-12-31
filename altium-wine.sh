@@ -56,11 +56,14 @@ WINEDEBUG_RUN="+timestamp,+pid,+tid,+seh,+loaddll"
 USE_PATCHED_WINE=0
 DWM_COMPOSITION_OFF=0
 ad26_external_via_off=0; [ "${AD26_AMD_VIA_SPLIT-}" != 0 ] || ad26_external_via_off=1
+ad26_external_schematic_off=0; [ "${AD26_SCHEMATIC_IMPROVEMENTS-}" != 0 ] || ad26_external_schematic_off=1
 # shellcheck source=config.sh
 [ -f "$KIT_DIR/config.sh" ] && . "$KIT_DIR/config.sh"
 # Machine-specific settings (written by install.sh, kept across kit updates).
 [ -f "$KIT_DIR/config.local.sh" ] && . "$KIT_DIR/config.local.sh"
 [ "$ad26_external_via_off" != 1 ] || AD26_AMD_VIA_SPLIT=0
+[ "$ad26_external_schematic_off" != 1 ] || AD26_SCHEMATIC_IMPROVEMENTS=0
+unset ad26_external_schematic_off
 unset ad26_external_via_off
 ad26_depth_transition_clear
 WORK_ROOT="${ALTIUM_WINE_ROOT:-$WORK_ROOT}"
