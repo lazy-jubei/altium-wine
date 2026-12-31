@@ -522,7 +522,7 @@ apply_wpf_rendering() {  # apply_wpf_rendering EXE
 }
 
 install_dxvk() {  # copy d3d11/d3d10core next to X2.EXE (extra.reg limits the native override to X2.EXE)
-    local ad="$1" source python bundled="$KIT_DIR/renderers/ad26-dxvk-intel"
+    local ad="$1" source bundled="$KIT_DIR/renderers/ad26-dxvk-intel"
     source="${AD26_DXVK_DIR:-}"
     if [ -z "$source" ]; then
         if is_intel_mac && [ -d "$bundled" ]; then
@@ -534,9 +534,7 @@ install_dxvk() {  # copy d3d11/d3d10core next to X2.EXE (extra.reg limits the na
     fi
     # Both DLLs share the rebuilt DXVK context ABI. Stage and verify the pair
     # before replacing either; persistent journal refuses interrupted updates.
-    ad26_dxvk_pair_unchanged "$source" "$ad" && return 0
-    python="$(ad26_dxvk_pair_python)" || die "A renderer update requires an installed Python 3 (Command Line Tools, Homebrew or MacPorts). The existing DLL pair was not changed."
-    "$python" -IB "$KIT_DIR/tools/install-ad26-dxvk-pair.py" "$source" "$ad" \
+    /bin/bash "$KIT_DIR/tools/install-ad26-dxvk-pair.sh" "$source" "$ad" \
         || die "Could not safely install the DXVK renderer pair; see the error above."
 }
 

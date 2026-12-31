@@ -49,10 +49,9 @@ The builder generates their pair checksum manifest. Set
 after closing Altium. Set `AD26_AMD_VIA_SPLIT=0` and restart to disable
 the guard; this selects the original unsplit draw behavior.
 
-An already byte-matched, verified pair needs no Python. Updating a changed
-or missing pair requires installed Python 3 (Command Line Tools, Homebrew,
-or MacPorts); without it the launcher refuses, does not invoke a developer
-tool installation prompt, and leaves both DLLs unchanged.
+The launcher uses macOS stock Bash, shasum, stat, lsof and filesystem
+utilities for both initial installation and updates. No Python, Xcode
+Command Line Tools or additional package is needed for this transaction.
 
 The macOS launcher stages both changed DLLs on the destination filesystem,
 validates their bytes (and the exact pair manifest when present), checks
@@ -62,7 +61,7 @@ kit launches, and ordinary failures restore prior bytes or prior absence.
 There is no portable two-file atomic rename or power-loss guarantee.
 If an update is interrupted, the launcher refuses to start AD26 while
 `.altium-dxvk-pair-transaction` exists beside the DLLs. Close all editors.
-Inspect that directory's `pair.json`, `*.original`, `*.absent` and any
+Inspect that directory's `pair.txt`, `*.original`, `*.absent` and any
 remaining `*.new` and reconcile **both** DLLs against the original pair
 hashes or one verified incoming pair. Preserve the journal/backups until
 both hashes (or prior absence) are verified; do not remove an unresolved
