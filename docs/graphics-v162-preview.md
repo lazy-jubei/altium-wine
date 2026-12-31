@@ -9,7 +9,7 @@ For the subsequent generic AMD depth-transition source review, see
 
 Actual Intel Mac QA observed 48 document switches and a panning run with 47.6 compositor content changes/s at 47.4 input events/s. These are delivered-input and compositor observations, not physical display FPS. The AMD guard activated without GPU readback; instrumented ROI checks were clean, but visual A/B was inconclusive. No claim of universal PCB or Apple Silicon coverage.
 
-Schematic improvements remain opt-in. The AMD mitigation is default-on only for the exact verified Intel/DXVK profile and renderer pair. Native macOS file-picker work is deferred pending complete packaging and regression validation; stock dialogs remain unchanged. No licensing, sign-in, entitlement or access-control modifications.
+Schematic improvements remain opt-in. The AMD mitigation is default-on only for the exact verified Intel/DXVK profile and renderer pair. The exact-profile macOS native Open picker is included as a separate opt-in review feature; Save, legacy, unverified profiles and default stock dialogs remain unchanged. See native-apple-open-picker.md. No licensing, sign-in, entitlement or access-control modifications.
 
 Unchanged Linux modules/DXVK and Wine modules are exact verified v1.6.1 release assets. The changed Wine driver and Intel AD26 DXVK renderer are rebuilt from included corresponding source patches. The signed app identity and matching wineserver remain unchanged.
 

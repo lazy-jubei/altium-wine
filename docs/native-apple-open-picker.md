@@ -1,8 +1,8 @@
-# Native Apple Open picker — private RC2 packaging review
+# Native Apple Open picker — RC3 prerelease review
 
 Native Open for exact modern X2 Altium profile only, macOS 15 or newer.
-Normal canonical launcher and package smoke pending: default
-AD26_NATIVE_OPEN=0. Opt-in for exact review testing, not an entitlement
+Temporary canonical-app smoke passed; normal package install QA remains
+pending. Default AD26_NATIVE_OPEN=0. Opt-in for exact review testing, not an entitlement
 or access control change. Unsupported OS/editor, unverified payload,
 unrecognized profile, or canceled native dialog retains ordinary stock
 behavior. Existing PCB Save candidate remains independently tested in
@@ -28,10 +28,16 @@ rendered; three accept callbacks/result0, source fixture hashes unchanged.
 Actual CAM selected type allowed .g12 and rejected .txt, explicit Windows
 dialog fallback retained type/folder and selected filename, canceled.
 This establishes isolated functionality of the exact profile with existing
-helper. The narrower Open-only PE newly built retains exact same Open
-handler and scope and explicitly refuses Save at its entry; needs actual
-normal canonical launch before enabling default. No claim signed-in cloud,
-virtual namespace, arbitrary filter, legacy or Save support.
+helper. The narrower Open-only PE retains the same Open handler and scope and
+explicitly refuses Save at its entry. Actual temporary canonical signed-app
+QA now passed local schematic, PCB (2D and 3D), project Open, Cancel, and
+repeated Ctrl+O after focusing the project canvas; fixture hashes unchanged.
+Explicit Windows fallback returned the expected E_NOTIMPL but the stock
+picker did not visibly reappear on that canonical test (pre-existing stock
+dialog issue). Isolated stock fallback did preserve selection, type and folder.
+Keep public setting opt-in pending package verification and further fallback
+QA. No claim signed-in cloud, virtual namespace, arbitrary filter, legacy
+or Save support.
 
 ## Source/build
 
