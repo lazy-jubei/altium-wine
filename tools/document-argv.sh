@@ -15,7 +15,7 @@ document_argv_direct_z() {
         case "$component" in ''|.|..|*' '|*.) return 1 ;; esac
         case "$component" in *[\\:\<\>\"\|\?\*]*|*[[:cntrl:]]*) return 1 ;; esac
         upper="$(printf '%s' "${component%%.*}" | LC_ALL=C tr '[:lower:]' '[:upper:]')"
-        case "$upper" in CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) return 1 ;; esac
+        case "$upper" in CON|PRN|AUX|NUL|'CONIN$'|'CONOUT$'|COM[1-9]|LPT[1-9]|COM[¹²³]|LPT[¹²³]) return 1 ;; esac
     done
     DOCUMENT_ARGV_RESULT="Z:${path//\//\\}"
 }
@@ -52,11 +52,11 @@ document_argv_wine_lookup() {
     if [ "$status" != 0 ]; then rm -f "$capture"; return "$status"; fi
     # A completed conversion must return a single absolute Windows path.
     # Bound output size before reading the private regular file.
-    [ "$(wc -c < "$capture")" -le 32768 ] || { rm -f "$capture"; return 1; }
+    [ "$(wc -c < "$capture")" -le 32768 ] && [ "$(wc -l < "$capture")" -le 1 ] || { rm -f "$capture"; return 1; }
     output="$(cat "$capture")"; rm -f "$capture"
     output="${output%$'\r'}"
     case "$output" in *$'\n'*|*[[:cntrl:]]*) return 1 ;; esac
-    case "$output" in [a-zA-Z]:\\*|\\\\*) DOCUMENT_ARGV_RESULT="$output" ;; *) return 1 ;; esac
+    case "$output" in [a-zA-Z]:\\*|\\\\?*\\?*) DOCUMENT_ARGV_RESULT="$output" ;; *) return 1 ;; esac
 }
 
 document_argv_translate() {
