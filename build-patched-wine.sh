@@ -51,6 +51,7 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "$(uname -s)" = Linux ]; then
     exec bash "$KIT_DIR/tools/altium-wine-linux.sh" build-wine "$@"
 fi
+. "$KIT_DIR/tools/atomic-runtime-file.sh"
 LOG_DIR="$KIT_DIR/logs"
 TS="$(date +%Y%m%d-%H%M%S)"
 WORK_ROOT="${ALTIUM_WINE_ROOT:-$HOME/AltiumWine}"
@@ -247,7 +248,7 @@ build_modules() {
     printf '%s\n' "$SCHEMATIC_REVIEW_BUILD" > "$OBJ/.ad26-schematic-review-mode"
     MODULES_DIR="$BUILD_ROOT/modules-$TS"
     mkdir -p "$MODULES_DIR"
-    for t in $TARGETS; do cp "$OBJ/${t%%|*}" "$MODULES_DIR/${t##*|}" || die "Missing build output ${t%%|*}"; done
+    for t in $TARGETS; do atomic_runtime_file "$OBJ/${t%%|*}" "$MODULES_DIR/${t##*|}" || die "Missing build output ${t%%|*}"; done
     /usr/bin/clang -arch arm64 -O3 "$SRC/dlls/winemac.drv/native_gdi_worker.c" -o "$MODULES_DIR/$NATIVE_MODULE" \
         || die "Native GDI worker build failed"
     "$llvm/bin/x86_64-w64-mingw32-clang" -O2 "$KIT_DIR/tools/altium-ui-ready.c" \
@@ -256,7 +257,7 @@ build_modules() {
         -o "$MODULES_DIR/$BROWSER_MODULE" -lshell32 || die "Installer browser helper build failed"
     LLVM_MINGW="$llvm" ZLIB_SOURCE="$SRC/libs/zlib" bash "$KIT_DIR/tools/build-ad26-models.sh" "$BUILD_ROOT/ad26-models" \
         || die "AD26 model helper build failed"
-    for t in $MODELS_MODULES; do cp "$BUILD_ROOT/ad26-models/$t" "$MODULES_DIR/" || die "Missing build output $t"; done
+    for t in $MODELS_MODULES; do atomic_runtime_file "$BUILD_ROOT/ad26-models/$t" "$MODULES_DIR/$t" || die "Missing build output $t"; done
     codesign -s - -f "$MODULES_DIR/$NATIVE_MODULE" 2>/dev/null || die "Could not sign native GDI worker"
     codesign -s - -f "$MODULES_DIR/wineserver" 2>/dev/null || die "Could not sign the rebuilt wineserver"
     # The unstripped d3dx9 is 2.6 MB (the stock one is 0.6 MB) and the 64-bit wined3d is 25 MB.
@@ -315,31 +316,42 @@ STOCKW="$STOCK_APP/Contents/Resources/wine/lib/wine"
 
 BINW="$DEST_APP/Contents/Resources/wine/bin"
 if [ -f "$MODULES_DIR/wow64cpu.dll" ] && [ -f "$MODULES_DIR/user32.dll" ]; then
-    cp "$MODULES_DIR/wow64cpu.dll" "$MODULES_DIR/user32.dll" "$LIBW/x86_64-windows/" || die "Copy failed"
+    for f in wow64cpu.dll user32.dll; do
+        atomic_runtime_file "$MODULES_DIR/$f" "$LIBW/x86_64-windows/$f" || die "Copy $f failed"
+    done
     echo "  installed prepatched wow64cpu.dll and user32.dll"
 else
     # /usr/bin/python3 is only a stub until the Xcode Command Line Tools are installed.
     xcode-select -p >/dev/null 2>&1 || die "The binary patchers need python3: run xcode-select --install (or use a --modules dir with wow64cpu.dll and user32.dll)"
-    python3 "$KIT_DIR/patches/wow64cpu-rosetta-trampoline.py" "$STOCKW/x86_64-windows/wow64cpu.dll" "$LIBW/x86_64-windows/wow64cpu.dll" \
+    patch_fresh_wow64cpu() {
+        python3 "$KIT_DIR/patches/wow64cpu-rosetta-trampoline.py" "$STOCKW/x86_64-windows/wow64cpu.dll" "$1"
+    }
+    patch_fresh_user32() {
+        python3 "$KIT_DIR/patches/pe-add-stub-exports.py" "$STOCKW/x86_64-windows/user32.dll" "$1" InheritWindowMonitor=1
+    }
+    atomic_runtime_file "$STOCKW/x86_64-windows/wow64cpu.dll" "$LIBW/x86_64-windows/wow64cpu.dll" "" patch_fresh_wow64cpu \
         || die "wow64cpu patch failed"
-    python3 "$KIT_DIR/patches/pe-add-stub-exports.py" "$STOCKW/x86_64-windows/user32.dll" "$LIBW/x86_64-windows/user32.dll" InheritWindowMonitor=1 \
+    atomic_runtime_file "$STOCKW/x86_64-windows/user32.dll" "$LIBW/x86_64-windows/user32.dll" "" patch_fresh_user32 \
         || die "user32 patch failed"
 
 fi
 # Older module sets don't have ntdll.so; the bundle's own one stays then.
 if [ -f "$MODULES_DIR/ntdll.so" ]; then
-    cp "$MODULES_DIR/ntdll.so" "$LIBW/x86_64-unix/ntdll.so" || die "Copy ntdll.so failed"
+    atomic_runtime_file "$MODULES_DIR/ntdll.so" "$LIBW/x86_64-unix/ntdll.so" || die "Copy ntdll.so failed"
     echo "  installed prepatched ntdll.so"
 elif [ ! -f "$MODULES_DIR/wow64cpu.dll" ]; then
-    python3 "$KIT_DIR/patches/ntdll-relocated-start.py" "$STOCKW/x86_64-unix/ntdll.so" "$LIBW/x86_64-unix/ntdll.so" \
-        || die "ntdll patch failed"
-    codesign -s - -f "$LIBW/x86_64-unix/ntdll.so" 2>/dev/null || die "Could not sign ntdll.so"
+    patch_fresh_ntdll() {
+        python3 "$KIT_DIR/patches/ntdll-relocated-start.py" "$STOCKW/x86_64-unix/ntdll.so" "$1" &&
+            codesign -s - -f "$1" 2>/dev/null && codesign --verify "$1" 2>/dev/null
+    }
+    atomic_runtime_file "$STOCKW/x86_64-unix/ntdll.so" "$LIBW/x86_64-unix/ntdll.so" "" patch_fresh_ntdll \
+        || die "Could not patch/sign fresh ntdll.so"
 fi
 for t in $TARGETS; do
     f="${t##*|}"; rel="${t#*|}"; rel="${rel%|*}"; dst="$LIBW/$rel"
     [ -f "$dst" ] || die "Unexpected bundle layout: $dst missing"
     [ -f "$MODULES_DIR/$f" ] || die "$MODULES_DIR/$f missing"
-    cp "$MODULES_DIR/$f" "$dst" || die "Copy $f failed"
+    atomic_runtime_file "$MODULES_DIR/$f" "$dst" || die "Copy $f failed"
     echo "  installed $f -> lib/wine/$rel"
 done
 if [ -e "$MODULES_DIR/comdlg32.dll" ] || [ -L "$MODULES_DIR/comdlg32.dll" ]; then
@@ -348,29 +360,32 @@ if [ -e "$MODULES_DIR/comdlg32.dll" ] || [ -L "$MODULES_DIR/comdlg32.dll" ]; the
         ad_native_open_hash_matches "$STOCKW/x86_64-windows/comdlg32.dll" "$ad_native_open_stock_pe_sha" &&
         (cd "$MODULES_DIR" && shasum -a 256 comdlg32.dll | grep -Fx -f - SHA256SUMS >/dev/null) ||
         die "Exact native Open module, helper or stock donor did not verify"
-    cp "$MODULES_DIR/comdlg32.dll" "$LIBW/x86_64-windows/comdlg32.dll" || die "Copy native Open module failed"
+    atomic_runtime_file "$MODULES_DIR/comdlg32.dll" "$LIBW/x86_64-windows/comdlg32.dll" || die "Copy native Open module failed"
     ad_native_open_hash_matches "$LIBW/x86_64-windows/comdlg32.dll" "$ad_native_open_pe_sha" || die "Native Open module hash changed"
     echo "  installed exact Open-only comdlg32.dll (x64)"
 elif [ -d "$KIT_DIR/modules/ad-native-picker" ]; then
     warn "Kit has native Open helper but no matched module; retaining stock Windows dialog"
 fi
 [ -f "$MODULES_DIR/$NATIVE_MODULE" ] || die "$MODULES_DIR/$NATIVE_MODULE missing"
-cp "$MODULES_DIR/$NATIVE_MODULE" "$BINW/$NATIVE_MODULE" || die "Copy native GDI worker failed"
-chmod 755 "$BINW/$NATIVE_MODULE" || die "Could not set native worker permissions"
+atomic_runtime_file "$MODULES_DIR/$NATIVE_MODULE" "$BINW/$NATIVE_MODULE" 755 || die "Copy native GDI worker failed"
 [ -f "$MODULES_DIR/$READINESS_MODULE" ] || die "$MODULES_DIR/$READINESS_MODULE missing"
-cp "$MODULES_DIR/$READINESS_MODULE" "$BINW/$READINESS_MODULE" || die "Copy UI readiness helper failed"
-chmod 755 "$BINW/$READINESS_MODULE"
+atomic_runtime_file "$MODULES_DIR/$READINESS_MODULE" "$BINW/$READINESS_MODULE" 755 || die "Copy UI readiness helper failed"
 if [ -f "$MODULES_DIR/$BROWSER_MODULE" ]; then
-    install -m 755 "$MODULES_DIR/$BROWSER_MODULE" "$BINW/$BROWSER_MODULE" || die "Copy installer browser helper failed"
+    atomic_runtime_file "$MODULES_DIR/$BROWSER_MODULE" "$BINW/$BROWSER_MODULE" 755 || die "Copy installer browser helper failed"
 fi
 for f in $MODELS_MODULES; do  # optional: module sets from before this helper don't have it
-    [ ! -f "$MODULES_DIR/$f" ] || install -m 755 "$MODULES_DIR/$f" "$BINW/$f" || die "Copy AD26 model helper failed"
+    [ ! -f "$MODULES_DIR/$f" ] || atomic_runtime_file "$MODULES_DIR/$f" "$BINW/$f" 755 || die "Copy AD26 model helper failed"
 done
 chmod 755 "$BINW/wineserver" || die "Could not set wineserver permissions"
 # A release's wineserver is signed already, the same as the one in the Altium app.
-codesign -dv "$BINW/wineserver" 2>&1 | grep -qx 'Identifier=local.altium-wine.altium-designer' &&
-    codesign --verify "$BINW/wineserver" 2>/dev/null ||
-    codesign -s - -f "$BINW/wineserver" 2>/dev/null || die "Could not sign wineserver"
+# Preserve that exact payload. Local build fallback signs only a fresh copy.
+sign_fresh_local_server() {
+    codesign -s - -f "$1" 2>/dev/null && codesign --verify "$1" 2>/dev/null
+}
+if ! { codesign -dv "$BINW/wineserver" 2>&1 | grep -qx 'Identifier=local.altium-wine.altium-designer' &&
+       codesign --verify "$BINW/wineserver" 2>/dev/null; }; then
+    atomic_runtime_file "$BINW/wineserver" "$BINW/wineserver" 755 sign_fresh_local_server || die "Could not sign wineserver"
+fi
 
 # Keep DXMT's builtin DLLs in a separate copy so AD17 and DXVK keep the
 # normal Wine Direct3D modules. Both copies use the same wineserver build.
@@ -384,11 +399,12 @@ if [ -d "$MODULES_DIR/dxmt" ]; then
         ditto "$DEST_APP" "$DXMT_APP" || die "Could not copy Wine for DXMT"
         dxmt_wine="$DXMT_APP/Contents/Resources/wine"
         dxmt_modules="$MODULES_DIR/dxmt"
-        cp "$dxmt_modules/"{d3d10core,d3d11,dxgi,winemetal}.dll "$dxmt_wine/lib/wine/x86_64-windows/" \
-            || die "Could not install DXMT Windows modules"
-        cp "$dxmt_modules/winemetal.so" "$dxmt_wine/lib/wine/x86_64-unix/" \
+        for f in d3d10core.dll d3d11.dll dxgi.dll winemetal.dll; do
+            atomic_runtime_file "$dxmt_modules/$f" "$dxmt_wine/lib/wine/x86_64-windows/$f" || die "Could not install DXMT module $f"
+        done
+        atomic_runtime_file "$dxmt_modules/winemetal.so" "$dxmt_wine/lib/wine/x86_64-unix/winemetal.so" \
             || die "Could not install the DXMT native module"
-        cp "$dxmt_modules/metal-init.dylib" "$dxmt_wine/bin/" || die "Could not install Metal initialization"
+        atomic_runtime_file "$dxmt_modules/metal-init.dylib" "$dxmt_wine/bin/metal-init.dylib" || die "Could not install Metal initialization"
         cp "$dxmt_modules/"{LICENSE,COPYING.LIB,LICENSE.OLD} "$NEW/dxmt/" || die "Could not install DXMT licenses"
         say "Assembled the optional Intel DXMT runtime"
     fi
@@ -438,24 +454,25 @@ if [ -n "$EXPORT_DIR" ]; then
     L="$PATCHED_ROOT/$(basename "$STOCK_APP")/Contents/Resources/wine/lib/wine"
     for t in $TARGETS; do
         rel="${t#*|}"; rel="${rel%|*}"
-        cp "$L/$rel" "$EXPORT_DIR/${t##*|}" || die "Export failed"
+        atomic_runtime_file "$L/$rel" "$EXPORT_DIR/${t##*|}" || die "Export failed"
     done
-    cp "$L/x86_64-windows/wow64cpu.dll" "$L/x86_64-windows/user32.dll" "$L/x86_64-unix/ntdll.so" "$EXPORT_DIR/" \
-        || die "Export failed"
-    cp "$PATCHED_ROOT/$(basename "$STOCK_APP")/Contents/Resources/wine/bin/$NATIVE_MODULE" "$EXPORT_DIR/" || die "Native worker export failed"
-    cp "$PATCHED_ROOT/$(basename "$STOCK_APP")/Contents/Resources/wine/bin/$READINESS_MODULE" "$EXPORT_DIR/" || die "UI readiness helper export failed"
+    for rel in x86_64-windows/wow64cpu.dll x86_64-windows/user32.dll x86_64-unix/ntdll.so; do
+        atomic_runtime_file "$L/$rel" "$EXPORT_DIR/${rel##*/}" || die "Export failed"
+    done
+    atomic_runtime_file "$PATCHED_ROOT/$(basename "$STOCK_APP")/Contents/Resources/wine/bin/$NATIVE_MODULE" "$EXPORT_DIR/$NATIVE_MODULE" || die "Native worker export failed"
+    atomic_runtime_file "$PATCHED_ROOT/$(basename "$STOCK_APP")/Contents/Resources/wine/bin/$READINESS_MODULE" "$EXPORT_DIR/$READINESS_MODULE" || die "UI readiness helper export failed"
     export_modules="$BUILT_MODULES"
     if [ -f "${L%/lib/wine}/bin/$BROWSER_MODULE" ]; then
-        cp "${L%/lib/wine}/bin/$BROWSER_MODULE" "$EXPORT_DIR/" || die "Installer browser helper export failed"
+        atomic_runtime_file "${L%/lib/wine}/bin/$BROWSER_MODULE" "$EXPORT_DIR/$BROWSER_MODULE" || die "Installer browser helper export failed"
         export_modules="$export_modules $BROWSER_MODULE"
     fi
     for f in $MODELS_MODULES; do
         [ -f "${L%/lib/wine}/bin/$f" ] || continue
-        cp "${L%/lib/wine}/bin/$f" "$EXPORT_DIR/" || die "AD26 model helper export failed"
+        atomic_runtime_file "${L%/lib/wine}/bin/$f" "$EXPORT_DIR/$f" || die "AD26 model helper export failed"
         export_modules="$export_modules $f"
     done
     if [ -f "$MODULES_DIR/comdlg32.dll" ]; then
-        cp "$L/x86_64-windows/comdlg32.dll" "$EXPORT_DIR/" || die "Native Open module export failed"
+        atomic_runtime_file "$L/x86_64-windows/comdlg32.dll" "$EXPORT_DIR/comdlg32.dll" || die "Native Open module export failed"
         export_modules="$export_modules comdlg32.dll"
     fi
     cp "$PATCHED_ROOT/PATCHES" "$EXPORT_DIR/PATCHES"

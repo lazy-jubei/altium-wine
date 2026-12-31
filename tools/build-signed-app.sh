@@ -7,6 +7,7 @@
 # always sign with the same one. Its key never belongs in the repo or a release.
 set -euo pipefail
 KIT_DIR="$(cd "$(dirname "$0")/.." && pwd)"; NAME="Altium Designer"; ID=local.altium-wine.altium-designer
+. "$KIT_DIR/tools/atomic-runtime-file.sh"
 LOADER="${1:?Usage: build-signed-app.sh WINE_LOADER MODULES}"; MODULES="${2:?Usage: build-signed-app.sh WINE_LOADER MODULES}"
 OUT="$KIT_DIR/tools/app/signed-app.tar.gz"
 CERT="Altium and CircuitMaker on Wine (local)"; CERT_SHA1=25C1F34C598BB5E88893816DE78E7FB382F6D8FF
@@ -35,8 +36,18 @@ P
 eval "$(sed -n '/^name_editor_loader() {/,/^}/p' "$KIT_DIR/altium-wine.sh")"
 name_editor_loader "$c/MacOS/wine" "$ID" "$NAME"
 codesign --force --timestamp=none --sign "$CERT_SHA1" --identifier "$ID" "$c/MacOS/wine"
-codesign --verify --strict "$MODULES/wineserver" 2>/dev/null && codesign -d -r- "$MODULES/wineserver" 2>&1 | grep -qi "$CERT_SHA1" ||
-    codesign --force --timestamp=none --sign "$CERT_SHA1" --identifier "$ID" "$MODULES/wineserver"
+# A previously built/tested modules file may have an existing kernel/Rosetta
+# signature cache. The normal certificate signing policy remains unchanged,
+# but sign a fresh private inode and only then replace the module.
+sign_fresh_release_server() {
+    codesign --force --timestamp=none --sign "$CERT_SHA1" --identifier "$ID" "$1" &&
+        codesign --verify --strict "$1" &&
+        codesign -d -r- "$1" 2>&1 | grep -qi "$CERT_SHA1"
+}
+if ! { codesign --verify --strict "$MODULES/wineserver" 2>/dev/null &&
+       codesign -d -r- "$MODULES/wineserver" 2>&1 | grep -qi "$CERT_SHA1"; }; then
+    atomic_runtime_file "$MODULES/wineserver" "$MODULES/wineserver" "" sign_fresh_release_server
+fi
 sum="$(shasum -a 256 "$MODULES/wineserver" | cut -d' ' -f1)"
 sed -i '' -E "s/^( *)[0-9a-f]{64}(  wineserver)\$/\\1$sum\\2/" "$MODULES/SHA256SUMS"
 [ ! -f "$MODULES/PATCHES" ] || sed -i '' -E "s/^( *)[0-9a-f]{64}(  wineserver)\$/\\1$sum\\2/" "$MODULES/PATCHES"
