@@ -1,0 +1,143 @@
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -562,6 +562,7 @@
+ extern bool macdrv_handoff_trace_enabled(void);
+ extern void macdrv_handoff_layer_set_process(bool enabled);
+ extern bool macdrv_handoff_client_event(void);
++extern void macdrv_visual_continuity_set_release_process(bool enabled);
+ extern bool macdrv_visual_continuity_ready(void);
+ extern unsigned int macdrv_visual_continuity_admit(void);
+ extern bool macdrv_visual_continuity_pattern_log(void);
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -72,6 +72,11 @@
+  * neither an admission condition nor a hold duration condition. */
+ #define VISUAL_CONTINUITY_REQUEST_LIMIT 32u
+ static unsigned int visual_continuity_requests, visual_continuity_pattern_rejections;
++static bool visual_continuity_release_process;
++void macdrv_visual_continuity_set_release_process(bool enabled)
++{
++    visual_continuity_release_process = enabled;
++}
+ static bool handoff_layer_armed;
+ static char handoff_layer_marker[PATH_MAX];
+ static unsigned long long handoff_layer_next_poll;
+@@ -142,6 +147,7 @@
+ }
+ bool macdrv_visual_continuity_ready(void)
+ {
++    if (visual_continuity_release_process) return true; /* independent of diagnostic trigger and log volume */
+     return handoff_client_process && handoff_layer_ready() &&
+            __atomic_load_n(&visual_continuity_requests, __ATOMIC_RELAXED) < VISUAL_CONTINUITY_REQUEST_LIMIT;
+ }
+@@ -149,6 +155,15 @@
+ {
+     unsigned int serial;
+     if (!macdrv_visual_continuity_ready()) return 0;
++    if (visual_continuity_release_process)
++    {
++        /* Saturate the diagnostic serial, never the actual admission. */
++        serial = visual_continuity_take_token(&visual_continuity_requests, VISUAL_CONTINUITY_REQUEST_LIMIT + 1u);
++        if (serial == VISUAL_CONTINUITY_REQUEST_LIMIT + 1u)
++            macdrv_handoff_trace("continuity-release-trace-cap", NULL, NULL, NULL, CGRectZero,
++                                 "visual-tracing-capped-admission-continues", serial, VISUAL_CONTINUITY_REQUEST_LIMIT);
++        return serial ? serial : VISUAL_CONTINUITY_REQUEST_LIMIT + 1u;
++    }
+     serial = visual_continuity_take_token(&visual_continuity_requests, VISUAL_CONTINUITY_REQUEST_LIMIT);
+     if (serial == VISUAL_CONTINUITY_REQUEST_LIMIT)
+         macdrv_handoff_trace("visual-continuity-cap", NULL, NULL, NULL, CGRectZero,
+@@ -170,6 +185,11 @@
+ {
+     struct timespec time = {0};
+     if (!macdrv_handoff_trace_enabled()) return;
++    /* The release mode has the same bounded visual diagnostic budget,
++     * not a behavioral budget. Stock optional handoff trace is unchanged. */
++    if (visual_continuity_release_process && !strncmp(event, "visual-", 7) &&
++        __atomic_load_n(&visual_continuity_requests, __ATOMIC_RELAXED) > VISUAL_CONTINUITY_REQUEST_LIMIT)
++        return;
+     clock_gettime(CLOCK_REALTIME, &time);
+     fprintf(stderr, "[mac-handoff] %lld.%03ld pid=%d event=%s root=%p child=%p view=%p bounds=%.0f,%.0f,%.0f,%.0f reason=%s value=%d aux=%d\n",
+             (long long)time.tv_sec, time.tv_nsec / 1000000, getpid(), event, root, child, view,
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -28,6 +28,8 @@
+ 
+ #include <Security/AuthSession.h>
+ #include <IOKit/pwr_mgt/IOPMLib.h>
++#include <sys/sysctl.h>
++#include <errno.h>
+ 
+ #include "ntstatus.h"
+ #include "macdrv.h"
+@@ -41,6 +43,32 @@
+ 
+ C_ASSERT(NUM_EVENT_TYPES <= sizeof(macdrv_event_mask) * 8);
+ 
++#if defined(AD26_VISUAL_CONTINUITY_RELEASE_ENABLED) && defined(AD26_VISUAL_CONTINUITY_REVIEW_ENABLED) && defined(AD26_TILE_CONTINUITY_COEXISTENCE_REVIEW)
++/* Intel host only: Rosetta can report x86_64, so require physical
++ * architecture/translation checks and the expected vendor. Missing
++ * arm64/translation sysctls are normal on Intel; other errors refuse. */
++static bool ad26_release_native_intel(void)
++{
++#if defined(__x86_64__)
++    int value = 0;
++    size_t size = sizeof(value);
++    char vendor[32] = {0};
++    if (!sysctlbyname("hw.optional.arm64", &value, &size, NULL, 0))
++    { if (size != sizeof(value) || value != 0) return false; }
++    else if (errno != ENOENT) return false;
++    value = 0; size = sizeof(value);
++    if (!sysctlbyname("sysctl.proc_translated", &value, &size, NULL, 0))
++    { if (size != sizeof(value) || value != 0) return false; }
++    else if (errno != ENOENT) return false;
++    size = sizeof(vendor);
++    return !sysctlbyname("machdep.cpu.vendor", vendor, &size, NULL, 0) &&
++           size == sizeof("GenuineIntel") && !memcmp(vendor, "GenuineIntel", size);
++#else
++    return false;
++#endif
++}
++#endif
++
+ int topmost_float_inactive = TOPMOST_FLOAT_INACTIVE_NONFULLSCREEN;
+ bool capture_displays_for_fullscreen = false;
+ BOOL allow_vsync = TRUE;
+@@ -454,16 +482,35 @@
+         const WCHAR *image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
+         const WCHAR *base = image ? wcsrchr(image, '\\') : NULL;
+         const bool exact_x2 = image && !wcsicmp(base ? base + 1 : image, u"X2.exe");
+-        const bool tile_enabled = tile_option && !strcmp(tile_option, "1") && exact_x2;
++        const char *release_profile = getenv("AD26_VISUAL_CONTINUITY_RELEASE_PROFILE");
++        bool tile_enabled = tile_option && !strcmp(tile_option, "1") && exact_x2;
+         bool combined_review = false;
++        bool release_ready = false;
+ #if defined(AD26_VISUAL_CONTINUITY_REVIEW_ENABLED) && defined(AD26_TILE_CONTINUITY_COEXISTENCE_REVIEW)
+         const char *combined_option = getenv("AD26_TILE_CONTINUITY_COEXISTENCE");
+         combined_review = tile_enabled && combined_option && !strcmp(combined_option, "1");
+ #endif
++#if defined(AD26_VISUAL_CONTINUITY_RELEASE_ENABLED) && defined(AD26_VISUAL_CONTINUITY_REVIEW_ENABLED) && defined(AD26_TILE_CONTINUITY_COEXISTENCE_REVIEW)
++        {
++            const char *readback = getenv("WINE_MAC_GDI_READBACK");
++            const char *latch = getenv("WINE_MAC_HANDOFF_LATCH");
++            const char *visual_option = getenv("AD26_VISUAL_BINDER_CONTINUITY");
++            release_ready = exact_x2 && combined_review && release_profile && visual_option &&
++                !strcmp(visual_option, "1") &&
++                !strcmp(release_profile, "03fe9e6b4bc135b0854e632ebd7e2a183183e4c2744cd6ec2f315a960707841d") &&
++                (!readback || !strcmp(readback, "0")) && (!latch || !strcmp(latch, "0")) &&
++                ad26_release_native_intel();
++        }
++#endif
++        /* An unsupported release request cannot fall through into the
++         * earlier review-only modes, even with inherited raw env flags. */
++        if (release_profile && !release_ready) tile_enabled = combined_review = false;
+         macdrv_ad26_gdi_tile_set_process(tile_enabled);
+         macdrv_handoff_layer_set_process(trace_option && !strcmp(trace_option, "1") && exact_x2 &&
+-                                         (!tile_enabled || combined_review));
+-        macdrv_visual_retention_set_process(exact_x2 && (!tile_enabled || combined_review));
++                                         (!release_profile || release_ready) && (!tile_enabled || combined_review));
++        macdrv_visual_retention_set_process(exact_x2 && (!release_profile || release_ready) &&
++                                             (!tile_enabled || combined_review));
++        macdrv_visual_continuity_set_release_process(release_ready && macdrv_visual_retention_enabled());
+     }
+ 
+     macdrv_err_on = ERR_ON(macdrv);

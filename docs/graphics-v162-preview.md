@@ -9,3 +9,11 @@ Actual Intel Mac QA observed 48 document switches and a panning run with 47.6 co
 These features are opt-in. Native macOS file-picker work is deferred pending complete packaging and regression validation; stock dialogs remain unchanged. No licensing, sign-in, entitlement or access-control modifications.
 
 Unchanged Linux modules/DXVK and Wine modules are exact verified v1.6.1 release assets. The changed Wine driver and Intel AD26 DXVK renderer are rebuilt from included corresponding source patches. The signed app identity and matching wineserver remain unchanged.
+
+Enable the optional schematic profile with AD26_SCHEMATIC_IMPROVEMENTS=1
+in the ordinary local configuration; it is off by default, restricted to
+the tested Intel/DXVK executable profile and excludes conflicting graphics
+modes. Set it back to 0 to return to the stock behavior. The separate
+AD26_AMD_VIA_SPLIT=1 opt-in is also off by default. Rebuilding the schematic
+profile from source requires the explicit build-patched-wine.sh
+--enable-ad26-schematic-review option; the ordinary build keeps it off.

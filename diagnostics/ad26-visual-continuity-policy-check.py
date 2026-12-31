@@ -21,18 +21,19 @@ c = (s / "cocoa_window.m").read_text()
 app = (s / "cocoa_app.m").read_text()
 builder = (repo / "build-patched-wine.sh").read_text()
 patches = re.search(r'^SOURCE_PATCHES="([^"]+)"', builder, re.M).group(1).split()
-assert patches[-3:] == [
+assert patches[-4:] == [
     "0071-winemac-ad26-schematic-dirty-tiles.patch",
     "0072-winemac-ad26-visual-continuity-review.patch",
     "0073-winemac-ad26-tile-continuity-coexistence-review.patch",
+    "0074-winemac-ad26-schematic-release-admission-review.patch",
 ]
-assert len(patches) == len(set(patches)) == 60
+assert len(patches) == len(set(patches)) == 61
 assert "0069-comdlg32-ad-native-local-picker.patch" not in patches
-assert "AD26_VISUAL_CONTINUITY_REVIEW_ENABLED" not in builder
-assert "AD26_TILE_CONTINUITY_COEXISTENCE_REVIEW" not in builder
+assert "SCHEMATIC_REVIEW_BUILD=0" in builder
+assert 'if [ "$SCHEMATIC_REVIEW_BUILD" = 1 ]; then' in builder
 assert "#ifdef AD26_VISUAL_CONTINUITY_REVIEW_ENABLED" in w
 assert 'AD26_VISUAL_BINDER_CONTINUITY' in w
-assert 'macdrv_visual_retention_set_process(exact_x2 && (!tile_enabled || combined_review))' in m
+assert 'macdrv_visual_retention_set_process(exact_x2 && (!release_profile || release_ready) &&' in m
 assert 'macdrv_handoff_layer_set_process(trace_option && !strcmp(trace_option, "1") && exact_x2 &&' in m
 assert '(!tile_enabled || combined_review));' in m
 assert 'macdrv_ad26_gdi_tile_set_process(tile_enabled)' in m
@@ -156,4 +157,4 @@ exe = out / "policy-test"
 src.write_text(test)
 subprocess.run(["/usr/bin/cc", "-std=c11", "-Wall", "-Wextra", "-Werror", str(src), "-lm", "-o", str(exe)], check=True)
 subprocess.run([str(exe)], check=True)
-print("PASS ordered 60-patch source list; ordinary build default-off; isolated tile/continuity gates; no GUI.")
+print("PASS ordered 61-patch source list; ordinary build default-off; isolated tile/continuity gates; no GUI.")

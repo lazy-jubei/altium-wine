@@ -16,7 +16,7 @@ d=source/'dlls/winemac.drv'
 m=(d/'macdrv_main.c').read_text(); w=(d/'cocoa_window.m').read_text(); p=(d/'cocoa_schematicpan.m').read_text()
 def extract(text,start,end):
  a=text.index(start); b=text.index(end,a);return text[a:b]
-gate=extract(m,'        bool combined_review = false;', '        macdrv_ad26_gdi_tile_set_process')
+gate='bool combined_review = false;\n'+extract(m,'#if defined(AD26_VISUAL_CONTINUITY_REVIEW_ENABLED) && defined(AD26_TILE_CONTINUITY_COEXISTENCE_REVIEW)\n        const char *combined_option', '#endif')+'#endif\n'
 guard=extract(w,'        if (macdrv_ad26_gdi_tile_process_enabled())\n        {\n            macdrv_ad26_gdi_tile_cancel_view(self, true);','        /* Recheck after enumerating peers;')
 block=extract(w,'bool macdrv_ad26_gdi_tile_blocked_by_hold(id view)','bool macdrv_ad26_gdi_tile_has_backing')
 # Exact guards must still surround dirty assignment and existing lifetime.

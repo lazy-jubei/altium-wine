@@ -4,6 +4,7 @@
 #
 # Usage:  bash build-patched-wine.sh [--modules DIR] [--export DIR] [--clean]
 #
+#   --enable-ad26-schematic-review  explicitly compile the verified Intel/DXVK review profile
 #   (none)          build winemac.so, win32u.so, wined3d.dll, d2d1.dll, dwrite.dll, winhttp.dll, msado15.dll (64- and 32-bit) and the
 #                   32-bit d3dx9_43.dll, kernelbase.dll, d3d9.dll, wined3d.dll and wineserver from Wine 11.16 sources + patches/
 #   --modules DIR   skip the build; take the files from DIR (e.g. a release download):
@@ -78,7 +79,7 @@ WINE_SRC_SHA256="c66e2090343dcd727f7f7fd2f87ee0bfb0b118790c1d745ab7b8a4c3a4197f2
 FREETYPE_REV="526ec5c47b9ebccc4754c85ac0c0cdf7c85a5e9b"
 FREETYPE_SRC_URL="https://codeload.github.com/freetype/freetype/tar.gz/$FREETYPE_REV"
 FREETYPE_SRC_SHA256="d24f53b60034dc5c48e90d122d432a8f04a05b9e0a98c8d8e49b4a759207ce2e"
-SOURCE_PATCHES="0000-staging-winemac-no-flicker.patch 0002-winemac-clip-client-surfaces.patch 0003-d2d1-fast-redraw.patch 0037-d2d1-ordered-solid-batch.patch 0038-d2d1-text-aa-scaled.patch 0004-winhttp-infinite-receive-timeout.patch 0006-msado15-command-parameter-properties.patch 0007-winemac-activate-blocking-popup.patch 0008-d3dx9-staging-sync.patch 0009-d3dx9-effect-setrawvalue-struct-arrays.patch 0010-kernelbase-altiumms-pipe-write-event.patch 0011-kernelbase-staging-sync.patch 0012-winemac-separate-modal-owner.patch 0017-winemac-altium-panel-close-activation.patch 0020-winemac-altium-panel-queued-clicks.patch 0021-winemac-srgb-altium-windows.patch 0014-server-staging-sync.patch 0005-server-wakeup-epipe.patch 0013-server-signed-dpi-scaling.patch 0016-d3d9-staging-sync.patch 0015-d3d9-ad17-buffer-uploads.patch 0018-wined3d-staging-sync.patch 0019-d3d9-ring-upload-hints.patch 0022-wined3d-ad17-immediate-uploads.patch 0023-winemac-schematic-performance.patch 0029-winemac-main-thread-reentry.patch 0031-gdiplus-staging-sync.patch 0030-gdiplus-font-height-dpi.patch 0032-gdiplus-measure-string-height.patch 0057-gdiplus-windows-cell-metrics.patch 0033-winemac-accessibility-window.patch 0034-winemac-altium26-panel-close.patch 0035-winemac-altium-view-hide-activation.patch 0036-wined3d-vulkan-msaa-present.patch 0039-winemac-cross-screen-moves.patch 0040-winemac-zero-size-owner.patch 0042-dwrite-cache-scaled-glyphs.patch 0043-winemac-restore-clicked-window-order.patch 0045-winemac-dxmt-client-surfaces.patch 0047-winemac-altium-ctrl-shift-wheel.patch 0048-server-private-mapping-directory.patch 0050-winemac-metal-gdi-background.patch 0051-winemac-source-dib-copy-interface.patch 0052-win32u-host-vulkan-portability.patch 0053-win32u-staging-sync.patch 0054-winemac-retina-frame-padding.patch 0055-winemac-client-present-handoff.patch 0056-winemac-icon-premultiplied-alpha.patch 0058-winemac-retired-client-order.patch 0060-win32u-maximized-client-caption.patch 0061-server-coreclr-backing.patch 0062-ole32-larger-reads.patch 0063-wined3d-wpf-presents.patch 0064-winemac-gl-context-viewport.patch 0065-win32u-layered-surface-race.patch 0066-wpf-software-windows.patch 0067-winemac-docked-view-focus.patch 0071-winemac-ad26-schematic-dirty-tiles.patch 0072-winemac-ad26-visual-continuity-review.patch 0073-winemac-ad26-tile-continuity-coexistence-review.patch"
+SOURCE_PATCHES="0000-staging-winemac-no-flicker.patch 0002-winemac-clip-client-surfaces.patch 0003-d2d1-fast-redraw.patch 0037-d2d1-ordered-solid-batch.patch 0038-d2d1-text-aa-scaled.patch 0004-winhttp-infinite-receive-timeout.patch 0006-msado15-command-parameter-properties.patch 0007-winemac-activate-blocking-popup.patch 0008-d3dx9-staging-sync.patch 0009-d3dx9-effect-setrawvalue-struct-arrays.patch 0010-kernelbase-altiumms-pipe-write-event.patch 0011-kernelbase-staging-sync.patch 0012-winemac-separate-modal-owner.patch 0017-winemac-altium-panel-close-activation.patch 0020-winemac-altium-panel-queued-clicks.patch 0021-winemac-srgb-altium-windows.patch 0014-server-staging-sync.patch 0005-server-wakeup-epipe.patch 0013-server-signed-dpi-scaling.patch 0016-d3d9-staging-sync.patch 0015-d3d9-ad17-buffer-uploads.patch 0018-wined3d-staging-sync.patch 0019-d3d9-ring-upload-hints.patch 0022-wined3d-ad17-immediate-uploads.patch 0023-winemac-schematic-performance.patch 0029-winemac-main-thread-reentry.patch 0031-gdiplus-staging-sync.patch 0030-gdiplus-font-height-dpi.patch 0032-gdiplus-measure-string-height.patch 0057-gdiplus-windows-cell-metrics.patch 0033-winemac-accessibility-window.patch 0034-winemac-altium26-panel-close.patch 0035-winemac-altium-view-hide-activation.patch 0036-wined3d-vulkan-msaa-present.patch 0039-winemac-cross-screen-moves.patch 0040-winemac-zero-size-owner.patch 0042-dwrite-cache-scaled-glyphs.patch 0043-winemac-restore-clicked-window-order.patch 0045-winemac-dxmt-client-surfaces.patch 0047-winemac-altium-ctrl-shift-wheel.patch 0048-server-private-mapping-directory.patch 0050-winemac-metal-gdi-background.patch 0051-winemac-source-dib-copy-interface.patch 0052-win32u-host-vulkan-portability.patch 0053-win32u-staging-sync.patch 0054-winemac-retina-frame-padding.patch 0055-winemac-client-present-handoff.patch 0056-winemac-icon-premultiplied-alpha.patch 0058-winemac-retired-client-order.patch 0060-win32u-maximized-client-caption.patch 0061-server-coreclr-backing.patch 0062-ole32-larger-reads.patch 0063-wined3d-wpf-presents.patch 0064-winemac-gl-context-viewport.patch 0065-win32u-layered-surface-race.patch 0066-wpf-software-windows.patch 0067-winemac-docked-view-focus.patch 0071-winemac-ad26-schematic-dirty-tiles.patch 0072-winemac-ad26-visual-continuity-review.patch 0073-winemac-ad26-tile-continuity-coexistence-review.patch 0074-winemac-ad26-schematic-release-admission-review.patch"
 # built file | place in the bundle (relative to lib/wine) | name in a modules directory
 TARGETS="dlls/winemac.drv/winemac.so|x86_64-unix/winemac.so|winemac.so
 dlls/win32u/win32u.so|x86_64-unix/win32u.so|win32u.so
@@ -109,14 +110,18 @@ OBJ="$BUILD_ROOT/obj-wine-$WINE_VER"
 
 MODULES_DIR=""
 EXPORT_DIR=""
+SCHEMATIC_REVIEW_BUILD=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --modules) MODULES_DIR="${2:?--modules needs a directory}"; shift 2 ;;
         --export)  EXPORT_DIR="${2:?--export needs a directory}"; shift 2 ;;
+        --enable-ad26-schematic-review) SCHEMATIC_REVIEW_BUILD=1; shift ;;
         --clean)   say "Removing $SRC and $OBJ"; rm -rf "$SRC" "$OBJ"; exit 0 ;;
         *) die "Unknown option: $1" ;;
     esac
 done
+
+[ "$SCHEMATIC_REVIEW_BUILD" = 0 ] || [ -z "$MODULES_DIR" ] || die "Review compile flag requires a source build, not --modules."
 
 # ---- checks ----------------------------------------------------------------
 [ "$(uname -s)" = "Darwin" ] || die "macOS only."
@@ -224,9 +229,22 @@ build_modules() {
     case "$ncpu" in ''|*[!0-9]*|0) die "ALTIUM_WINE_BUILD_JOBS must be a positive integer." ;; esac
     for t in $TARGETS; do targets="$targets ${t%%|*}"; done
     say "Building:$targets"
+    local review_flags="" prior_mode="" configured_cflags make_options=()
+    if [ "$SCHEMATIC_REVIEW_BUILD" = 1 ]; then
+        review_flags="-DAD26_VISUAL_CONTINUITY_REVIEW_ENABLED=1 -DAD26_TILE_CONTINUITY_COEXISTENCE_REVIEW=1 -DAD26_VISUAL_CONTINUITY_RELEASE_ENABLED=1"
+        configured_cflags="$(sed -n 's/^CFLAGS = //p' "$OBJ/Makefile")"
+        [ -n "$configured_cflags" ] || die "Configured native CFLAGS missing."
+        make_options+=("CFLAGS=$configured_cflags $review_flags")
+    fi
+    # An object cache cannot silently retain a prior compile-gate mode.
+    [ ! -f "$OBJ/.ad26-schematic-review-mode" ] || IFS= read -r prior_mode < "$OBJ/.ad26-schematic-review-mode"
+    if [ "$prior_mode" != "$SCHEMATIC_REVIEW_BUILD" ]; then
+        rm -f "$OBJ/dlls/winemac.drv/"{macdrv_main,window,cocoa_window,cocoa_schematicpan}.o "$OBJ/dlls/winemac.drv/winemac.so"
+    fi
     # shellcheck disable=SC2086
-    ( cd "$OBJ" && arch -x86_64 make -j"$ncpu" $targets ) > "$LOG_DIR/$TS-make.log" 2>&1 \
+    ( cd "$OBJ" && arch -x86_64 make -j"$ncpu" ${make_options[@]+"${make_options[@]}"} $targets ) > "$LOG_DIR/$TS-make.log" 2>&1 \
         || die "Build failed (see logs/$TS-make.log)"
+    printf '%s\n' "$SCHEMATIC_REVIEW_BUILD" > "$OBJ/.ad26-schematic-review-mode"
     MODULES_DIR="$BUILD_ROOT/modules-$TS"
     mkdir -p "$MODULES_DIR"
     for t in $TARGETS; do cp "$OBJ/${t%%|*}" "$MODULES_DIR/${t##*|}" || die "Missing build output ${t%%|*}"; done

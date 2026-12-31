@@ -30,6 +30,7 @@ if [ "$(uname -s)" = Linux ]; then
     exec bash "$KIT_DIR/tools/altium-wine-linux.sh" "$@"
 fi
 . "$KIT_DIR/tools/altium-prefix.sh"
+. "$KIT_DIR/tools/ad26-schematic-profile.sh"
 ALTIUM_DIR="$(cd "$KIT_DIR/.." && pwd)"
 LOG_DIR="$KIT_DIR/logs"
 TS="$(date +%Y%m%d-%H%M%S)"
@@ -1014,6 +1015,7 @@ cmd_run() {
 }
 
 run_editor() {
+    ad26_schematic_profile_clear
     if altium_running; then
         if ! offer_force_quit "Altium Designer or its installer is already running."; then
             say "Altium Designer or its installer is already running in this prefix."
@@ -1127,6 +1129,7 @@ run_editor() {
     done
     rm -f "$WORK_ROOT/.altium-stopped"
     case "$exe" in *X2.EXE|*x2.exe) start_model_helper ;; esac
+    ad26_schematic_profile_configure "$exe"
     local started=$SECONDS rc=0
     if [ "${#windows_args[@]}" -eq 0 ]; then
         launch_logged altium "$(dirname "$exe")" "$wine_exe" || rc=$?
