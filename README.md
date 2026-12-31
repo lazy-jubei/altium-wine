@@ -88,3 +88,10 @@ remains available. Set `AD26_NATIVE_OPEN=0` or
 `AD26_NATIVE_OPEN_LAZY_DESKTOP=0` in `config.local.sh` to opt out of either
 behavior. Unsupported hosts/editors, Save and legacy dialogs remain stock.
 See [native Open QA and limitations](docs/native-apple-open-picker.md).
+
+### Local document launch arguments (RC6 preview)
+
+Existing absolute local file paths use the verified standard `Z:` mapping
+without starting a separate Wine path-conversion client. Nonstandard mappings
+retain a bounded normal conversion, and intentional early stops are respected.
+See [the path conversion QA and limitations](docs/document-argv.md).
