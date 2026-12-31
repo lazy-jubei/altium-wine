@@ -393,3 +393,36 @@ should return focus to the document frame. The other cases cover a document
 view and a panel that does not own focus. Also test in Altium 26 by closing
 and reopening docked Properties via Panels while a sample MbsDoc is active,
 then exiting with the panel focused. Check for a Delphi exception before exit.
+
+### AD26 WebView2 watchdog lifetime
+
+On macOS run `python3 diagnostics/webview2-watchdog-check.py`. The tests execute
+the actual sourced watchdog with stock `/bin/bash` (including Bash 3.2), a mock
+Wine loader, and a synthetic editor. They do not open Wine, touch a prefix, or
+mount a volume. The readiness and cleanup paths must use a directly owned
+child, not a Wine command substitution. Timeout, parent TERM, editor exit,
+busy/malformed results, changed Windows identity, and simulated deferred
+SIGKILL are covered; the last case deliberately leaves only a synthetic
+child and the test cleans that exact PID.
+
+The preceding launcher could terminate the watchdog shell while its nested
+Wine readiness command substitution remained blocked. In a live diagnostic
+on Mac Pro, five orphaned launcher subshells (PPID 1) each had an exact
+`altium-ui-ready.exe` Wine child, with no active X2 editor or wineserver.
+The new watchdog polls the original host editor PID and bounds each
+readiness/cleanup call to 50 × 0.2-second sleeps, then allows five bounded
+polls for the exact child to exit after SIGKILL. No process groups are
+signaled. Output is captured in a private temporary file instead of a
+command-substitution pipe, and watchdog logs go into the editor's run log.
+The parent sends TERM and gives the watchdog up to 25 × 0.2-second sleeps
+to cancel its child; it does not wait unconditionally for a kernel-blocked
+watchdog. The Windows PID and creation-time identity, prefix-safe browser
+selection, two ready idle polls, and startup delay remain in place. A
+timed-out watchdog stops rather than creating more clients against an
+unresponsive server.
+
+This is a lifetime fix, not a claim that a macOS kernel I/O hang can be
+forcibly interrupted. A genuine uninterruptible process can retain a
+pending SIGKILL until its kernel operation completes. The watchdog no
+longer blocks on it or starts additional probe clients; it does not touch
+RAM disk mappings or alter filesystem, app, or security settings.

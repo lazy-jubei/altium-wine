@@ -36,6 +36,7 @@ fi
 . "$KIT_DIR/tools/altium-prefix.sh"
 . "$KIT_DIR/tools/ad26-schematic-profile.sh"
 . "$KIT_DIR/tools/ad26-depth-transition-profile.sh"
+. "$KIT_DIR/tools/ad26-webview2-watchdog.sh"
 ALTIUM_DIR="$(cd "$KIT_DIR/.." && pwd)"
 LOG_DIR="$KIT_DIR/logs"
 TS="$(date +%Y%m%d-%H%M%S)"
@@ -781,7 +782,8 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
     case "$label:$exe_name" in
         altium:[xX]2.[eE][xX][eE])
             if [ "${KILL_WEBVIEW2:-1}" = 1 ]; then
-                webview2_watchdog "$pid" &
+                # Keep even a blocked watchdog from retaining the launcher tee pipe.
+                webview2_watchdog "$pid" >> "$log" 2>&1 &
                 watchdog_pid=$!
             fi ;;
     esac
@@ -811,8 +813,7 @@ launch_logged() {  # launch_logged LABEL WORKDIR EXE [ARGS...]
         fi
     done
     if [ -n "$watchdog_pid" ]; then
-        kill "$watchdog_pid" 2>/dev/null
-        wait "$watchdog_pid" 2>/dev/null
+        webview2_watchdog_stop "$watchdog_pid"
     fi
     local rc=0
     if [ "$INTERRUPTED" != "1" ]; then
@@ -1173,44 +1174,6 @@ run_editor() {
         return 0
     fi
     return "$rc"
-}
-
-# Some Altium WebView2 sessions have a thread that spins under Wine and floods wineserver,
-# which more than halves Altium's frame rate (PCB pan measured at ~50 fps with it, ~130 fps
-# without). Wait for the editor to respond and become idle before ending it: a fixed delay
-# can interrupt a large board's startup and cause "Invalid window handle". Blocking the
-# browser from starting causes "File not found". KILL_WEBVIEW2=0 turns this off.
-webview2_watchdog() {  # webview2_watchdog EDITOR_PID
-    local editor_pid="$1" readiness_helper="$WINE_BIN_DIR/altium-ui-ready.exe"
-    local ready_polls=0 started=$SECONDS status ui_pids ui_cpu identity editor_identity=""
-    [ -x "$readiness_helper" ] || readiness_helper="$TOOLS_DIR/altium-ui-ready.exe"
-    [ -x "$readiness_helper" ] || { warn "WebView2 cleanup needs the UI readiness helper; leaving the browser running."; return; }
-    sleep 20
-    # A Wine call after Altium is gone would start the prefix's services again.
-    while kill -0 "$editor_pid" 2>/dev/null; do
-        status=0
-        identity="$(WINEDEBUG=-all "$WINE" "$readiness_helper" 2>/dev/null)" || status=$?
-        identity="${identity%$'\r'}"
-        if [ "$status" -eq 3 ]; then
-            if [ -n "$editor_identity" ] || [ $((SECONDS - started)) -ge 180 ]; then return; fi
-        elif [ -n "$identity" ]; then
-            [ -n "$editor_identity" ] && [ "$identity" != "$editor_identity" ] && return
-            editor_identity="$identity"
-        fi
-        # Conservatively defer if any AD26 instance is busy. Termination itself is
-        # scoped to this prefix and this editor's browser children by the helper.
-        ui_pids="$(pgrep -if '^C:.*[\\]X2[.]EXE([[:space:]]|$)' | paste -sd, -)"
-        ui_cpu="$(ps -p "${ui_pids:-0}" -o %cpu= 2>/dev/null | awk 'BEGIN {m=-1} {if ($1>m)m=$1} END {if(m>=0)print int(m)}')"
-        if [ "$status" -eq 0 ] && [ -n "$ui_cpu" ] && [ "$ui_cpu" -lt 20 ]; then
-            ready_polls=$((ready_polls + 1))
-        else
-            ready_polls=0
-        fi
-        if [ "$ready_polls" -ge 2 ] && kill -0 "$editor_pid" 2>/dev/null; then
-            WINEDEBUG=-all "$WINE" "$readiness_helper" --cleanup "$editor_identity"
-        fi
-        sleep 10
-    done
 }
 
 cmd_hang_dump() {
