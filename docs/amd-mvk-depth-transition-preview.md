@@ -27,16 +27,32 @@ of one multilayer 2D PCB could produce small tile-like speckles. Multiple
 pre-Present aggregate probes and independent copies agreed and associated
 affected pixels with older depth values. This supports a missing
 depth/rasterization execution opportunity, but does not prove the underlying
-Metal driver mechanism. The preceding isolated diagnostic review reported a matched comparison using
-the generic transition produced 6 of 32 affected regions with the guard off,
-and 0 of 32 with it on. Each comparison had 17 complete frames with the
-same ordered draw metadata. The clean, non-instrumented build activated the
-guard and visually passed 20 redraws and schematic panning; the latter
+Metal driver mechanism.
+
+Two isolated instrumented comparisons exercised the native preserving
+transition against the original unsplit behavior:
+
+| Diagnostic guard | Off: affected ROI / bright pixels | On: affected ROI / bright pixels |
+| --- | ---: | ---: |
+| Earlier, broader state-only transition | 6/32 / 256 | 0/32 / 0 |
+| Strict per-context history and incoming SPIR-V depth/discard predicate, matching the clean source guard | 6/32 / 315 | 0/32 / 0 |
+
+The strict comparison used the same geometry and 17 complete frames per arm,
+with identical normalized ordered 1102-row draw metadata. All 68 ON split
+records (four per frame) satisfied native preserving STORE/LOAD proof,
+the explicit incoming plain depth/discard predicate, and per-context history;
+the OFF arm recorded zero splits. The region counts refer to the 32 burst
+ROI samples per arm, not a physical pixel-error rate over an entire board.
+The diagnostic copies are not included in the clean patch.
+
+Separately, the exact clean, non-instrumented binary activated the guard and
+visually passed 20 redraws with no diagnostic readback. Schematic panning
 observed 47.88 compositor content changes/s at 47.5 input events/s with the
 guard on, and 47.30 changes/s at 47.2 inputs/s with it off (not monitor FPS);
-no observed panning regression in that matched test. This source-only integration does not claim universal coverage, other
-GPUs, or a guaranteed fix. The exact release launcher/pair install still needs
-ordinary entry-point QA before packaging or deployment.
+no observed panning regression in that matched test. These results do not
+claim universal coverage, other GPUs, or a guaranteed fix. The exact
+release launcher/pair install still needs ordinary entry-point QA before
+packaging or deployment.
 
 ## Rebuilding and rollback
 
