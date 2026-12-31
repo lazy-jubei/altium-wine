@@ -10,10 +10,11 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 p=argparse.ArgumentParser()
 p.add_argument('--dist',type=Path,required=True);p.add_argument('--rc2-dist',type=Path,required=True)
 p.add_argument('--tag',default='v1.6.2-rc3')
+p.add_argument('--extra-private-prefix', action='append', default=[], help='additional local prefixes checked privately, never logged')
 a=p.parse_args()
 home=str(Path.home()).encode()
 username=Path.home().name.encode()
-path_tokens=(home+b'/',b'/Volumes/SyncPrv/',b'/Volumes/NotSyncSharePrv/',b'\\Users\\'+username+b'\\')
+path_tokens=(home+b'/',b'\\Users\\'+username+b'\\',*(x.encode() for x in a.extra_private_prefix if x))
 token_match=[rb'github_pat_[A-Za-z0-9_]{30,}',rb'gh[pousr]_[A-Za-z0-9]{30,}',
              rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----']
 design=re.compile(r'\.(?:SchDoc|PcbDoc|PrjPcb|SchLib|PcbLib|Dsn|lic|p12|pfx|key)$',re.I)
