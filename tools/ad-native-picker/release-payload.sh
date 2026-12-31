@@ -48,7 +48,7 @@ ad_native_open_lazy_admitted() {
         [ "$4" != 1 ] && [ "$5" != 1 ]
 }
 
-# Separate explicitly enabled review only for the exact MacBook Air profile.
+# Separate validated native Open scope only for the exact Apple Silicon profile.
 # The published Intel policy above stays untouched. No lazy Desktop flag is
 # enabled on ARM until an independent stock fallback qualification passes.
 ad_native_open_arm_review_admitted() {

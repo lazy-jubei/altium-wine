@@ -32,14 +32,18 @@ Keep `AD26_RENDERER=dxvk`, `AD26_WPF_HARDWARE=auto`, and
 `RETINA_MODE=auto`; these choices already reflect the existing supported
 renderer and capability checks, not a switch to force experimental modes.
 
-## Native Open (RC5)
+## Native Open (RC7)
 
 - `AD26_NATIVE_OPEN=1` and `AD26_NATIVE_OPEN_LAZY_DESKTOP=1` are requested
   by default only within the exact tested genuine Intel macOS 15+ editor
   and signed helper/module guard. Actual canonical Open and Cancel passed
   for both native and explicitly selected Windows dialogs. Explicit `0`
-  disables the corresponding option. Apple Silicon/Rosetta and editor or
-  payload mismatches remain stock; Save and legacy are unchanged.
+  disables the corresponding option. Exact Apple Silicon `Mac16,12` on
+  macOS 15.8.4 with native/translated launcher and exact signed runtime is
+  separately validated for native Open and explicit stock fallback; its
+  `AD26_NATIVE_OPEN_ARM_REVIEW=1` is guarded default-on. Explicit 0 opts out.
+  ARM never enables lazy Desktop. Other host/editor/payload mismatches
+  remain stock; Save and legacy are unchanged.
 
 ## Deliberately unchanged experiments and alternate workflows
 - `AD17_DXVK=0` (when unset), `DWM_COMPOSITION_OFF=0` and alternative

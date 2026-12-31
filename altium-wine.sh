@@ -1059,12 +1059,12 @@ ad26_native_open_configure() {
     vendor="$(/usr/sbin/sysctl -n machdep.cpu.vendor 2>/dev/null || true)"
     arm="$(/usr/sbin/sysctl -in hw.optional.arm64 2>/dev/null || true)"
     translated="$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)"
-    # Retain exact Intel admission. ARM is a separate opt-in review only;
+    # Retain exact Intel admission. ARM is a separate validated exact profile;
     # an explicit native Open opt-out still wins on every host.
     route=""
     if ad_native_open_lazy_admitted 1 "$arch" "$vendor" "$arm" "$translated"; then
         route=intel
-    elif [ "${AD26_NATIVE_OPEN_ARM_REVIEW-0}" = 1 ] && [ "$arm" = 1 ]; then
+    elif [ "${AD26_NATIVE_OPEN_ARM_REVIEW-1}" = 1 ] && [ "$arm" = 1 ]; then
         route=arm-review
     else
         return 0
@@ -1075,7 +1075,7 @@ ad26_native_open_configure() {
         ad_native_open_profile_admitted "${AD26_NATIVE_OPEN-1}" "$arch" "$vendor" "$arm" "$translated" "$major" "$editor_sha" || return 0
     else
         model="$(/usr/sbin/sysctl -n hw.model 2>/dev/null || true)"
-        ad_native_open_arm_review_admitted "${AD26_NATIVE_OPEN-1}" "${AD26_NATIVE_OPEN_ARM_REVIEW-0}" \
+        ad_native_open_arm_review_admitted "${AD26_NATIVE_OPEN-1}" "${AD26_NATIVE_OPEN_ARM_REVIEW-1}" \
             "$arch" "$arm" "$translated" "$model" "$version" "$editor_sha" || return 0
         ad_native_open_verify_arm_runtime "$EDITOR_LOADER" "$EDITOR_ARGV0" "$WINE_BIN_DIR" "$PREFIX" "$helper" || {
             warn "Exact ARM review Wine identity unavailable; keeping Windows dialog"

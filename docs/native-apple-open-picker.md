@@ -1,11 +1,14 @@
-# Native Apple Open picker — RC5 compatibility preview
+# Native Apple Open picker — RC7 compatibility preview
 
-Native Open defaults on only for the verified genuine Intel macOS 15+ host,
-exact Altium Designer 26.12.2 editor SHA, the signed helper and the matched
-x64 comdlg32/shell32 payload. Set `AD26_NATIVE_OPEN=0` to opt out.
+Native Open defaults on only for the verified genuine Intel macOS 15+ host
+or exact Apple Silicon `Mac16,12` / macOS 15.8.4 host with native ARM64 or
+matched translated x86_64 launcher shell and the exact signed x64 runtime.
+Both require the exact Altium Designer 26.12.2 editor SHA, signed helper and
+matched x64 comdlg32/shell32 payload. Set `AD26_NATIVE_OPEN=0` to opt out or
+`AD26_NATIVE_OPEN_ARM_REVIEW=0` to opt out only on ARM. Intel
 `AD26_NATIVE_OPEN_LAZY_DESKTOP=0` retains stock eager Desktop expansion on
-helper-requested Windows fallback. Apple Silicon/Rosetta, other editors,
-unknown profiles and mismatched payloads remain stock. Native Cancel is a
+helper-requested Windows fallback; ARM never enables lazy Desktop.
+Other editors, unknown hosts/profiles and mismatched payloads remain stock. Native Cancel is a
 cancellation, not a second Windows dialog. All Save and legacy paths remain
 stock. No license, account, or access-control changes.
 
@@ -45,8 +48,15 @@ in 209 and 221 ms respectively; no second dialog or Desktop access was
 required. Both fixture digests and signed app executables remained unchanged.
 The ordinary RC4 rollback restored exact configuration and modules; the
 editor required a prefix-scoped stop after the normal Quit shortcut did not
-exit. No claim signed-in cloud, virtual namespace, arbitrary filter, legacy,
-Save or Apple Silicon native picker support.
+exit. The separately reviewed RC7 precursor on the exact Apple Silicon host
+passed actual native Apple PCB Open and Cancel, explicit Windows fallback
+schematic Open and Cancel, both visible editor renders, normal exit 0, no
+panic and unchanged disposable document hashes. The runtime gate additionally
+requires physical ARM hardware and matched launcher translation, exact model,
+OS, prefix header, signed loader/server/ntdll, published PE pair and helper.
+No generalization to other ARM profiles or lazy Desktop on ARM. See
+[exact ARM profile and QA](../tools/ad-native-picker/ARM-REVIEW.md).
+No claim signed-in cloud, virtual namespace, arbitrary filter, legacy or Save.
 
 ## Source/build
 

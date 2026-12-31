@@ -94,12 +94,12 @@ AD26_SCHEMATIC_IMPROVEMENTS="${AD26_SCHEMATIC_IMPROVEMENTS-1}"
 # Exact verified Intel AD26 DXVK pair: guarded AMD Navi21/MoltenVK mitigation.
 # Default on for the verified profile; set 0 to keep original unsplit behavior.
 AD26_AMD_VIA_SPLIT="${AD26_AMD_VIA_SPLIT-1}"
-# Exact-profile Apple Open picker (macOS 15+, verified genuine Intel editor/payload only).
+# Exact-profile Apple Open picker (verified Intel and exact Apple Silicon profiles only).
 # Default on within the verified profile; set 0 to use the Windows chooser.
 AD26_NATIVE_OPEN="${AD26_NATIVE_OPEN-1}"
-# Separate default-off review for exact Mac16,12 physical ARM + Rosetta runtime.
-# Requires AD26_NATIVE_OPEN=1; no ARM lazy Desktop admission.
-AD26_NATIVE_OPEN_ARM_REVIEW="${AD26_NATIVE_OPEN_ARM_REVIEW-0}"
+# Separate guarded default for exact Mac16,12 physical ARM + Rosetta runtime.
+# Set 0 to opt out on ARM; requires AD26_NATIVE_OPEN=1; no ARM lazy Desktop admission.
+AD26_NATIVE_OPEN_ARM_REVIEW="${AD26_NATIVE_OPEN_ARM_REVIEW-1}"
 # Defer automatic Desktop enumeration only on admitted modern Open fallback.
 # Explicit Desktop navigation stays native Wine; set 0 for eager stock expansion.
 AD26_NATIVE_OPEN_LAZY_DESKTOP="${AD26_NATIVE_OPEN_LAZY_DESKTOP-1}"

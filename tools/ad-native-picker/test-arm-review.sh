@@ -25,8 +25,10 @@ if ad_native_open_arm_review_admitted 0 1 arm64 1 0 Mac16,12 15.8.4 "$ad_native_
    ad_native_open_arm_review_admitted 1 1 arm64 1 '' Mac16,12 15.8.4 "$ad_native_open_editor_sha" ||
    ad_native_open_lazy_admitted 1 arm64 Apple 1 0 ||
    ad_native_open_lazy_admitted 1 x86_64 GenuineIntel 1 1; then exit 1; fi
-(unset AD26_NATIVE_OPEN AD26_NATIVE_OPEN_ARM_REVIEW; . "$H/../../config.sh"; [ "$AD26_NATIVE_OPEN" = 1 ] && [ "$AD26_NATIVE_OPEN_ARM_REVIEW" = 0 ])
+(unset AD26_NATIVE_OPEN AD26_NATIVE_OPEN_ARM_REVIEW; . "$H/../../config.sh"; [ "$AD26_NATIVE_OPEN" = 1 ] && [ "$AD26_NATIVE_OPEN_ARM_REVIEW" = 1 ])
 (AD26_NATIVE_OPEN=0 AD26_NATIVE_OPEN_ARM_REVIEW=1; . "$H/../../config.sh"; [ "$AD26_NATIVE_OPEN" = 0 ] && [ "$AD26_NATIVE_OPEN_ARM_REVIEW" = 1 ])
+(AD26_NATIVE_OPEN=1 AD26_NATIVE_OPEN_ARM_REVIEW=0; . "$H/../../config.sh"; [ "$AD26_NATIVE_OPEN" = 1 ] && [ "$AD26_NATIVE_OPEN_ARM_REVIEW" = 0 ])
+(AD26_NATIVE_OPEN=0 AD26_NATIVE_OPEN_ARM_REVIEW=0; . "$H/../../config.sh"; [ "$AD26_NATIVE_OPEN" = 0 ] && [ "$AD26_NATIVE_OPEN_ARM_REVIEW" = 0 ])
 ad_native_open_profile_admitted 1 x86_64 GenuineIntel 0 0 15 "$ad_native_open_editor_sha"
 # Synthetic prefix header only; no real registry contents. Refuse a changed,
 # missing, late, or symlinked header.
@@ -40,7 +42,7 @@ ln -s "$t/header" "$t/link"
 for f in win32 late link missing; do
     if ad_native_open_win64_header "$t/$f"; then echo 'unsafe prefix header accepted' >&2; exit 1; fi
 done
-echo 'PASS ARM default off, exact positive, all eight field negatives, explicit opt-out, matched native/translated shell only, no lazy ARM, Intel unchanged'
+echo 'PASS ARM guarded default on, exact positive, all eight field negatives, explicit opt-out, matched native/translated shell only, no lazy ARM, Intel unchanged'
 # Optional actual host metadata-only validation. No editor, helper or Wine execution.
 if [ "$#" = 1 ]; then
     root="$1"; app="$HOME/Applications/Altium Designer.app"; rt="$root/wine-patched/Wine Staging.app/Contents/Resources/wine"

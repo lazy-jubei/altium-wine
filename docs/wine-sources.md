@@ -221,4 +221,6 @@ stock. Actual licensed canonical GUI then passed the real native button
 interaction, stock Open and Cancel, native Open and Cancel with unchanged
 disposable documents. This addresses eager root enumeration, not arbitrary
 Desktop I/O or permission mediation. Unsupported hosts and profiles remain
-stock; Apple Silicon has not been validated for native Open.
+stock; RC7 separately validates native Open and ordinary (eager) Windows
+fallback only on the exact admitted Apple Silicon profile. No ARM lazy
+Desktop expansion change.
