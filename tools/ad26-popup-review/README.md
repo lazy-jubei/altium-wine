@@ -11,21 +11,31 @@ First run trace only, AD26_POPUP_TRACE_REVIEW=1 and
 AD26_OWNER_POPUPS_REVIEW=0. Log capped128 Win32 candidate records and capped128
 Cocoa ID/active/level/state records, no captions, user paths, pixels or input.
 Unknown classes are never given altered presentation.
-Independently test the owner-only switch only if actual AD class/owner evidence
-matches the exact DevExpress roles used in the known CM case. Require exact
-same-process enabled document root, owned top-level popup+topmost and a
-nonmodal frame. Do not infer command palette membership from geometry.
+Actual trace-only Air test independently confirmed File TxpBarSubMenuControl,
+tab TdxBarSubMenuControl and command search TThemedSearchMenuControl; each
+top-level style 0x86000000/0x96000000, ex 0x00000008, direct enabled
+same-process TDocumentForm root. TdxBarShadowPart immediate menu parent,
+same root, style 0x84000000/0x94000000 and ex 0x00080008. V2 allows
+only these three real menu classes and exact observed style pairs ignoring
+WS_VISIBLE alone; a shadow owner must itself satisfy the exact menu style
+and direct-root ownership. Unknown/nested/unobserved/modal roles stay stock.
+Actual Cocoa active was sometimes true even with foreign LaunchServices
+foreground. V2 requires both Cocoa active and public NSWorkspace frontmost
+application PID exactly matching the editor process. Documented workspace
+activate/deactivate notifications recheck current foreground on main queue;
+no activation or focus-stealing operation is performed. Test actual
+foreground selection and inactive suppression before any default promotion.
 Preserve native topmost semantics, modal/native picker, focus, owner order
 and Win32 visibility. Inactive exact classified panels only have temporary
 effective alpha zero and ignore mouse events. Activation or declassification
 restores requested alpha and input. No private APIs or forced foreground.
 
-Pure role/transition tests and syntax builds pass. Three affected objects
+Pure exact role/style, eight independent refusal gates, foreground PID/active mismatch and presentation transition tests pass. Full affected-object compile passes. Three affected objects
 rebuilt with matching Wine 11.16 headers and RC7-equivalent object recipe,
 all others reused; exact original ntdll and win32u dependency names,
 three exported symbol names, x86_64 and strict ad-hoc module signature
 verified. Debug-only paths stripped; no private path string markers remain.
-Candidate module SHA e4cd899ad897a75abf78b55a73e07a81a2c0ba7b1e6164eeff294ef3889f7cc2.
+Candidate module SHA 18ebd90568fea0b9eb135a7de41e8fac92497e801bc1530dd56d15c0ea4d4c8a.
 Existing signed app/helper/server and all other release modules remain exact.
 Mode controls default off and are scoped to exact known Intel or Air
 host/editor/driver profile; ARM signed loader/runtime and helper guard retained.

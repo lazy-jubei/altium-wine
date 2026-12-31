@@ -3,7 +3,7 @@
 readonly AD26_SCHEMATIC_PROFILE_SHA256=03fe9e6b4bc135b0854e632ebd7e2a183183e4c2744cd6ec2f315a960707841d
 # Private review driver retains the exact production-shaped schematic source and objects.
 # Older/custom review drivers may interpret raw flags differently.
-readonly AD26_SCHEMATIC_WINEMAC_SHA256=e4cd899ad897a75abf78b55a73e07a81a2c0ba7b1e6164eeff294ef3889f7cc2
+readonly AD26_SCHEMATIC_WINEMAC_SHA256=18ebd90568fea0b9eb135a7de41e8fac92497e801bc1530dd56d15c0ea4d4c8a
 ad26_schematic_profile_allowed() { # setting, arch, arm64, translated, vendor, renderer, readback, latch, exe sha, driver sha
     [ "$#" = 10 ] && [ "$1" = 1 ] && [ "$2" = x86_64 ] &&
         { [ -z "$3" ] || [ "$3" = 0 ]; } &&

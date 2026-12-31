@@ -1112,7 +1112,7 @@ ad26_popup_review_configure() {
     version="$(/usr/bin/sw_vers -productVersion)"; major="${version%%.*}"
     editor_sha="$(sha256_of "$exe")" || return 0
     driver="${WINE_BIN_DIR%/bin}/lib/wine/x86_64-unix/winemac.so"
-    ad_native_open_hash_matches "$driver" e4cd899ad897a75abf78b55a73e07a81a2c0ba7b1e6164eeff294ef3889f7cc2 || return 0
+    ad_native_open_hash_matches "$driver" 18ebd90568fea0b9eb135a7de41e8fac92497e801bc1530dd56d15c0ea4d4c8a || return 0
     /usr/bin/codesign --verify --strict "$driver" 2>/dev/null || return 0
     if ad_native_open_profile_admitted 1 "$arch" "$vendor" "$arm" "$translated" "$major" "$editor_sha"; then
         :

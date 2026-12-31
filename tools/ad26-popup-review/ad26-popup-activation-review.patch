@@ -1,20 +1,35 @@
 --- /dev/null
 +++ b/dlls/winemac.drv/ad26_popup_policy.h
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,62 @@
 +#ifndef AD26_POPUP_POLICY_H
 +#define AD26_POPUP_POLICY_H
 +#include <stdbool.h>
++#include <stdint.h>
 +enum ad26_popup_role { AD26_POPUP_UNKNOWN, AD26_POPUP_DOCUMENT, AD26_POPUP_MENU, AD26_POPUP_SHADOW };
-+static inline bool ad26_popup_matches(bool enabled, bool exact_process, bool popup,
-+ bool child, bool topmost, bool owner_same_process, bool root_same_process,
-+ bool root_distinct, bool root_enabled, bool modal_frame, enum ad26_popup_role self,
-+ enum ad26_popup_role owner, enum ad26_popup_role root)
++/* Exact actual Air File/tab/search menu and shadow signatures. Ignore only
++ * the WS_VISIBLE transition, never arbitrary other styles or window types. */
++static inline bool ad26_popup_menu_style(uint32_t style, uint32_t ex)
 +{
-+    if (!enabled || !exact_process || !popup || child || !topmost || !owner_same_process ||
-+        !root_same_process || !root_distinct || !root_enabled || modal_frame ||
-+        root != AD26_POPUP_DOCUMENT) return false;
-+    return (self == AD26_POPUP_MENU && (owner == AD26_POPUP_MENU || owner == AD26_POPUP_DOCUMENT)) ||
-+           (self == AD26_POPUP_SHADOW && owner == AD26_POPUP_MENU);
++    return (style & ~0x10000000u) == 0x86000000u && ex == 0x00000008u;
++}
++static inline bool ad26_popup_matches(bool enabled, bool exact_process,
++ bool owner_same_process, bool root_same_process, bool root_distinct,
++ bool root_enabled, bool modal_frame, bool direct_root, bool owner_direct_root,
++ uint32_t style, uint32_t ex, uint32_t owner_style, uint32_t owner_ex,
++ enum ad26_popup_role self, enum ad26_popup_role owner, enum ad26_popup_role root)
++{
++    if (!enabled || !exact_process || !owner_same_process || !root_same_process ||
++        !root_distinct || !root_enabled || modal_frame || root != AD26_POPUP_DOCUMENT)
++        return false;
++    if (self == AD26_POPUP_MENU)
++        return owner == AD26_POPUP_DOCUMENT && direct_root && ad26_popup_menu_style(style, ex);
++    return self == AD26_POPUP_SHADOW && owner == AD26_POPUP_MENU &&
++           !direct_root && owner_direct_root && ad26_popup_menu_style(owner_style, owner_ex) &&
++           (style & ~0x10000000u) == 0x84000000u && ex == 0x00080008u;
++}
++static inline bool ad26_popup_foreground(bool active, bool cocoa_active, int64_t front_pid, int64_t own_pid)
++{
++    return active && cocoa_active && own_pid > 0 && front_pid == own_pid;
 +}
 +struct ad26_popup_presentation
 +{
@@ -61,17 +76,41 @@
  
          if ([NSApp isHidden]) return;
  
-@@ -2368,6 +2372,10 @@
+@@ -2039,6 +2043,23 @@
+                      name:NSWorkspaceActiveSpaceDidChangeNotification
+                    object:nil];
+ 
++        const char *popupPolicy = getenv("WINE_MAC_AD26_OWNER_POPUPS");
++        const char *popupTrace = getenv("WINE_MAC_AD26_POPUP_TRACE");
++        if ((popupPolicy && !strcmp(popupPolicy, "1")) || (popupTrace && !strcmp(popupTrace, "1")))
++        {
++            /* Workspace may change foreground independently of AppKit's
++             * active flag. Re-evaluate current public identity on main queue;
++             * never activate anyone or trust the notification's old PID. */
++            for (NSString *name in @[NSWorkspaceDidActivateApplicationNotification,
++                                     NSWorkspaceDidDeactivateApplicationNotification])
++                [wsnc addObserverForName:name object:nil queue:[NSOperationQueue mainQueue]
++                              usingBlock:^(NSNotification *note){
++                    for (NSWindow *window in [NSApp windows])
++                        if ([window isKindOfClass:[WineWindow class]])
++                            [(WineWindow*)window updateAD26OwnerPopupForActive:[NSApp isActive]];
++                }];
++        }
++
+         [nc addObserver:self
+                selector:@selector(releaseMouseCapture)
+                    name:NSMenuDidBeginTrackingNotification
+@@ -2367,6 +2388,10 @@
+         WineEventQueue* queue;
  
          [self invalidateGotFocusEvents];
- 
++
 +        for (NSWindow *window in [NSApp windows])
 +            if ([window isKindOfClass:[WineWindow class]])
 +                [(WineWindow*)window updateAD26OwnerPopupForActive:NO];
-+
+ 
          event = macdrv_create_event(APP_DEACTIVATED, nil);
  
-         [eventQueuesLock lock];
 --- a/dlls/winemac.drv/cocoa_window.h
 +++ b/dlls/winemac.drv/cocoa_window.h
 @@ -25,12 +25,16 @@
@@ -102,7 +141,7 @@
      - (void) postKeyEvent:(NSEvent *)theEvent;
 --- a/dlls/winemac.drv/cocoa_window.m
 +++ b/dlls/winemac.drv/cocoa_window.m
-@@ -2425,13 +2425,61 @@
+@@ -2425,13 +2425,70 @@
          macdrv_release_query(query);
      }
  
@@ -111,8 +150,16 @@
 +    - (void) updateAD26OwnerPopupForActive:(BOOL)active
 +    {
 +        static unsigned logCount;
++        if (!ad26OwnerPopup && !ad26PopupTrace && !ad26PopupPresentation.suppressed) return;
++        /* NSApp can remain active while another application is actually
++         * frontmost. Public Workspace process identity is independently
++         * required; absent/unknown frontmost fails closed. */
++        NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
++        BOOL cocoaActive = [NSApp isActive];
++        BOOL foreground = ad26_popup_foreground(active, cocoaActive,
++                                                front ? [front processIdentifier] : 0, getpid());
 +        enum ad26_popup_transition transition =
-+            ad26_popup_transition(&ad26PopupPresentation, ad26OwnerPopup, active,
++            ad26_popup_transition(&ad26PopupPresentation, ad26OwnerPopup, foreground,
 +                                  [self alphaValue], [self ignoresMouseEvents]);
 +        switch (transition)
 +        {
@@ -135,9 +182,10 @@
 +        if (ad26PopupTrace && logCount < 128 && [self isVisible])
 +        {
 +            ++logCount;
-+            fprintf(stderr, "[ad26-popup-cocoa] hwnd=%p window=%ld active=%d level=%ld admitted=%d suppressed=%d transition=%d\n",
-+                hwnd, (long)[self windowNumber], active, (long)[self level], ad26OwnerPopup,
-+                ad26PopupPresentation.suppressed, transition);
++            fprintf(stderr, "[ad26-popup-cocoa] hwnd=%p window=%ld active=%d cocoaActive=%d workspaceExact=%d foreground=%d level=%ld admitted=%d suppressed=%d transition=%d\n",
++                hwnd, (long)[self windowNumber], active, cocoaActive,
++                front && [front processIdentifier] == getpid(), foreground, (long)[self level],
++                ad26OwnerPopup, ad26PopupPresentation.suppressed, transition);
 +        }
 +    }
 +
@@ -165,7 +213,7 @@
  
          if (self.floating != state->floating)
          {
-@@ -2888,6 +2936,7 @@
+@@ -2888,6 +2945,7 @@
              if (activate)
                  [controller tryToActivateIgnoringOtherApps:YES];
  
@@ -173,7 +221,7 @@
              NSDisableScreenUpdates();
  
              if ([self becameEligibleParentOrChild])
-@@ -4891,7 +4940,7 @@
+@@ -4891,7 +4949,7 @@
      WineWindow* window = (WineWindow*)w;
  
      OnMainThread(^{
@@ -204,7 +252,7 @@
  
  WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
  
-@@ -305,6 +307,94 @@
+@@ -305,6 +307,105 @@
  /***********************************************************************
   *              get_cocoa_window_state
   */
@@ -232,8 +280,9 @@
 +static enum ad26_popup_role ad26_popup_role(const WCHAR *cls)
 +{
 +    if (!wcscmp(cls, u"TDocumentForm")) return AD26_POPUP_DOCUMENT;
-+    if (!wcscmp(cls, u"TdxRibbonApplicationMenuControl") ||
-+        !wcscmp(cls, u"TdxBarSubMenuControl")) return AD26_POPUP_MENU;
++    if (!wcscmp(cls, u"TxpBarSubMenuControl") ||
++        !wcscmp(cls, u"TdxBarSubMenuControl") ||
++        !wcscmp(cls, u"TThemedSearchMenuControl")) return AD26_POPUP_MENU;
 +    if (!wcscmp(cls, u"TdxBarShadowPart")) return AD26_POPUP_SHADOW;
 +    return AD26_POPUP_UNKNOWN;
 +}
@@ -262,7 +311,8 @@
 +    const WCHAR *image, *base;
 +    HWND owner, root;
 +    DWORD owner_pid = 0, root_pid = 0;
-+    BOOL owner_same, root_same, root_enabled, is_modal;
++    BOOL owner_same, root_same, root_enabled, is_modal, owner_direct_root;
++    DWORD owner_style = 0, owner_ex = 0;
 +    WCHAR cls[96] = {0}, owner_cls[96] = {0}, root_cls[96] = {0};
 +    char cls_label[96], owner_label[96], root_label[96];
 +
@@ -281,25 +331,34 @@
 +    if (!ad26_popup_read_class(hwnd, cls, ARRAY_SIZE(cls))) return;
 +    if (owner_same) ad26_popup_read_class(owner, owner_cls, ARRAY_SIZE(owner_cls));
 +    if (root_same) ad26_popup_read_class(root, root_cls, ARRAY_SIZE(root_cls));
-+    state->ad26_owner_popup = ad26_popup_matches(enabled, true, true, false, true,
-+        owner_same, root_same, root && root != hwnd, root_enabled, is_modal,
-+        ad26_popup_role(cls), ad26_popup_role(owner_cls), ad26_popup_role(root_cls));
++    owner_direct_root = owner_same && root_same && owner != root &&
++        NtUserGetWindowRelative(owner, GW_OWNER) == root;
++    if (owner_direct_root)
++    {
++        owner_style = NtUserGetWindowLongW(owner, GWL_STYLE);
++        owner_ex = NtUserGetWindowLongW(owner, GWL_EXSTYLE);
++    }
++    state->ad26_owner_popup = ad26_popup_matches(enabled, true, owner_same, root_same,
++        root && root != hwnd, root_enabled, is_modal, owner == root, owner_direct_root,
++        style, ex_style, owner_style, owner_ex, ad26_popup_role(cls),
++        ad26_popup_role(owner_cls), ad26_popup_role(root_cls));
 +    state->ad26_popup_trace = trace;
 +    if (trace && __atomic_fetch_add(&log_count, 1, __ATOMIC_RELAXED) < 128)
 +    {
 +        ad26_popup_class_label(cls, cls_label, sizeof(cls_label));
 +        ad26_popup_class_label(owner_cls, owner_label, sizeof(owner_label));
 +        ad26_popup_class_label(root_cls, root_label, sizeof(root_label));
-+        fprintf(stderr, "[ad26-popup] hwnd=%p owner=%p root=%p class=%s ownerclass=%s rootclass=%s style=%08x ex=%08x ownerSame=%d rootSame=%d rootEnabled=%d modal=%d admitted=%d\n",
++        fprintf(stderr, "[ad26-popup] hwnd=%p owner=%p root=%p class=%s ownerclass=%s rootclass=%s style=%08x ex=%08x ownerSame=%d rootSame=%d rootEnabled=%d modal=%d directRoot=%d ownerDirectRoot=%d ownerStyle=%08x ownerEx=%08x admitted=%d\n",
 +            hwnd, owner_same ? owner : NULL, root_same ? root : NULL, cls_label, owner_label, root_label,
-+            (unsigned)style, (unsigned)ex_style, owner_same, root_same, root_enabled, is_modal, state->ad26_owner_popup);
++            (unsigned)style, (unsigned)ex_style, owner_same, root_same, root_enabled, is_modal,
++            owner == root, owner_direct_root, (unsigned)owner_style, (unsigned)owner_ex, state->ad26_owner_popup);
 +    }
 +}
 +
  static void get_cocoa_window_state(struct macdrv_win_data *data,
                                     DWORD style, DWORD ex_style,
                                     struct macdrv_window_state* state)
-@@ -318,6 +408,7 @@
+@@ -318,6 +419,7 @@
          state->ignores_mouse_events = TRUE;
      }
      state->floating = (ex_style & WS_EX_TOPMOST) != 0;
