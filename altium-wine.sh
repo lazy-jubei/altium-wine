@@ -1093,7 +1093,43 @@ ad26_native_open_configure() {
         export WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP=1
     fi
 }
+# Private exact popup review only. Do not admit inherited raw driver flags.
+ad26_popup_review_clear() {
+    unset WINE_MAC_AD26_POPUP_TRACE WINE_MAC_AD26_OWNER_POPUPS
+}
+ad26_popup_review_configure() {
+    ad26_popup_review_clear
+    [ "${AD26_POPUP_TRACE_REVIEW-0}" = 1 ] || [ "${AD26_OWNER_POPUPS_REVIEW-0}" = 1 ] || return 0
+    [ "$(uname -s)" = Darwin ] || return 0
+    local exe="$1" arch arm translated vendor version major model editor_sha driver helper
+    case "${exe##*/}" in X2.EXE|x2.exe) ;; *) return 0;; esac
+    [ -f "$exe" ] && [ ! -L "$exe" ] || return 0
+    . "$KIT_DIR/tools/ad-native-picker/release-payload.sh"
+    arch="$(uname -m)"
+    arm="$(/usr/sbin/sysctl -in hw.optional.arm64 2>/dev/null || true)"
+    translated="$(/usr/sbin/sysctl -in sysctl.proc_translated 2>/dev/null || true)"
+    vendor="$(/usr/sbin/sysctl -n machdep.cpu.vendor 2>/dev/null || true)"
+    version="$(/usr/bin/sw_vers -productVersion)"; major="${version%%.*}"
+    editor_sha="$(sha256_of "$exe")" || return 0
+    driver="${WINE_BIN_DIR%/bin}/lib/wine/x86_64-unix/winemac.so"
+    ad_native_open_hash_matches "$driver" e4cd899ad897a75abf78b55a73e07a81a2c0ba7b1e6164eeff294ef3889f7cc2 || return 0
+    /usr/bin/codesign --verify --strict "$driver" 2>/dev/null || return 0
+    if ad_native_open_profile_admitted 1 "$arch" "$vendor" "$arm" "$translated" "$major" "$editor_sha"; then
+        :
+    else
+        model="$(/usr/sbin/sysctl -n hw.model 2>/dev/null || true)"
+        helper="$KIT_DIR/modules/ad-native-picker"
+        ad_native_open_arm_review_admitted 1 1 "$arch" "$arm" "$translated" "$model" "$version" "$editor_sha" || return 0
+        ad_native_open_verify_arm_runtime "$EDITOR_LOADER" "$EDITOR_ARGV0" "$WINE_BIN_DIR" "$PREFIX" "$helper" || return 0
+        ad_native_open_verify_helper "$helper" || return 0
+    fi
+    [ "${AD26_POPUP_TRACE_REVIEW-0}" != 1 ] || export WINE_MAC_AD26_POPUP_TRACE=1
+    [ "${AD26_OWNER_POPUPS_REVIEW-0}" != 1 ] || export WINE_MAC_AD26_OWNER_POPUPS=1
+    say "Using exact private AD26 popup review profile (trace=${AD26_POPUP_TRACE_REVIEW-0}, fix=${AD26_OWNER_POPUPS_REVIEW-0})"
+    return 0
+}
 run_editor() {
+    ad26_popup_review_clear
     ad26_native_open_clear
     ad26_schematic_profile_clear
     ad26_depth_transition_clear
@@ -1224,6 +1260,7 @@ run_editor() {
     ad26_schematic_profile_configure "$exe"
     ad26_depth_transition_configure "$exe"
     ad26_native_open_configure "$exe"
+    ad26_popup_review_configure "$exe"
     document_argv_stopped && return 0
     local started=$SECONDS rc=0
     if [ "${#windows_args[@]}" -eq 0 ]; then

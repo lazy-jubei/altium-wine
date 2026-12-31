@@ -118,3 +118,7 @@ AD26_DXVK_DIR="${AD26_DXVK_DIR:-}"
 # there Direct2D antialiases small text instead (patch 0038, WINE_D2D_TEXT_AA=1).
 # Set "y" or "n" to force it. Checked each time Altium starts.
 RETINA_MODE="auto"
+
+# Private exact popup diagnostic and owner-only candidate, independently off.
+AD26_POPUP_TRACE_REVIEW="${AD26_POPUP_TRACE_REVIEW-0}"
+AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-0}"

@@ -1,9 +1,9 @@
 # Source-only policy; default-on only for the verified launcher profile.
 # Exact Altium Designer 26.12.2.9 X2.EXE used in Intel/DXVK review.
 readonly AD26_SCHEMATIC_PROFILE_SHA256=03fe9e6b4bc135b0854e632ebd7e2a183183e4c2744cd6ec2f315a960707841d
-# The signed native driver used in the long-session, post-cap interactive QA.
+# Private review driver retains the exact production-shaped schematic source and objects.
 # Older/custom review drivers may interpret raw flags differently.
-readonly AD26_SCHEMATIC_WINEMAC_SHA256=df2ed4676b8fbc789cbbbe0b4931065172a58e943c9a9e34bcaa6e76cd6874d0
+readonly AD26_SCHEMATIC_WINEMAC_SHA256=e4cd899ad897a75abf78b55a73e07a81a2c0ba7b1e6164eeff294ef3889f7cc2
 ad26_schematic_profile_allowed() { # setting, arch, arm64, translated, vendor, renderer, readback, latch, exe sha, driver sha
     [ "$#" = 10 ] && [ "$1" = 1 ] && [ "$2" = x86_64 ] &&
         { [ -z "$3" ] || [ "$3" = 0 ]; } &&

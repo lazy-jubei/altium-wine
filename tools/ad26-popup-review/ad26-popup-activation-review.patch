@@ -1,0 +1,309 @@
+--- /dev/null
++++ b/dlls/winemac.drv/ad26_popup_policy.h
+@@ -0,0 +1,47 @@
++#ifndef AD26_POPUP_POLICY_H
++#define AD26_POPUP_POLICY_H
++#include <stdbool.h>
++enum ad26_popup_role { AD26_POPUP_UNKNOWN, AD26_POPUP_DOCUMENT, AD26_POPUP_MENU, AD26_POPUP_SHADOW };
++static inline bool ad26_popup_matches(bool enabled, bool exact_process, bool popup,
++ bool child, bool topmost, bool owner_same_process, bool root_same_process,
++ bool root_distinct, bool root_enabled, bool modal_frame, enum ad26_popup_role self,
++ enum ad26_popup_role owner, enum ad26_popup_role root)
++{
++    if (!enabled || !exact_process || !popup || child || !topmost || !owner_same_process ||
++        !root_same_process || !root_distinct || !root_enabled || modal_frame ||
++        root != AD26_POPUP_DOCUMENT) return false;
++    return (self == AD26_POPUP_MENU && (owner == AD26_POPUP_MENU || owner == AD26_POPUP_DOCUMENT)) ||
++           (self == AD26_POPUP_SHADOW && owner == AD26_POPUP_MENU);
++}
++struct ad26_popup_presentation
++{
++    bool suppressed;
++    double requested_alpha;
++    bool requested_ignores_mouse;
++};
++enum ad26_popup_transition { AD26_POPUP_UNCHANGED, AD26_POPUP_SUPPRESS, AD26_POPUP_RESTORE };
++static inline enum ad26_popup_transition ad26_popup_transition(struct ad26_popup_presentation *p,
++ bool matched, bool active, double current_alpha, bool current_ignores_mouse)
++{
++    bool suppress = matched && !active;
++    if (p->suppressed == suppress) return AD26_POPUP_UNCHANGED;
++    p->suppressed = suppress;
++    if (suppress)
++    {
++        p->requested_alpha = current_alpha;
++        p->requested_ignores_mouse = current_ignores_mouse;
++        return AD26_POPUP_SUPPRESS;
++    }
++    return AD26_POPUP_RESTORE;
++}
++static inline double ad26_popup_requested_alpha(struct ad26_popup_presentation *p, double alpha)
++{
++    if (p->suppressed) { p->requested_alpha = alpha; return 0.; }
++    return alpha;
++}
++static inline bool ad26_popup_requested_ignores(struct ad26_popup_presentation *p, bool ignores)
++{
++    if (p->suppressed) { p->requested_ignores_mouse = ignores; return true; }
++    return ignores;
++}
++#endif
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -610,6 +610,10 @@
+         __block NSInteger minFloatingLevel = kCGDockWindowLevel + 1;
+         __block WineWindow* prev = nil;
+         WineWindow* window;
++
++        for (window in [NSApp windows])
++            if ([window isKindOfClass:[WineWindow class]])
++                [window updateAD26OwnerPopupForActive:active];
+ 
+         if ([NSApp isHidden]) return;
+ 
+@@ -2368,6 +2372,10 @@
+ 
+         [self invalidateGotFocusEvents];
+ 
++        for (NSWindow *window in [NSApp windows])
++            if ([window isKindOfClass:[WineWindow class]])
++                [(WineWindow*)window updateAD26OwnerPopupForActive:NO];
++
+         event = macdrv_create_event(APP_DEACTIVATED, nil);
+ 
+         [eventQueuesLock lock];
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -25,12 +25,16 @@
+ @class WineEventQueue;
+ 
+ 
++#include "ad26_popup_policy.h"
++
+ @interface WineWindow : NSPanel <NSWindowDelegate>
+ {
+     BOOL disabled;
+     BOOL noForeground;
+     BOOL preventsAppActivation;
+     BOOL floating;
++    BOOL ad26OwnerPopup, ad26PopupTrace;
++    struct ad26_popup_presentation ad26PopupPresentation;
+     BOOL resizable;
+     BOOL maximized;
+     BOOL fullscreen;
+@@ -101,6 +105,8 @@
+ @property (readonly, nonatomic) BOOL presentsVisibleContent;
+ 
+     - (NSInteger) minimumLevelForActive:(BOOL)active;
++    - (void) updateAD26OwnerPopupForActive:(BOOL)active;
++    - (void) setMacDrvAlpha:(CGFloat)alpha;
+     - (void) updateFullscreen;
+ 
+     - (void) postKeyEvent:(NSEvent *)theEvent;
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -2425,13 +2425,61 @@
+         macdrv_release_query(query);
+     }
+ 
++    /* Preserve Wine logical visibility, order, requested alpha and input
++     * state; the exact inactive owner-only panel merely cannot present. */
++    - (void) updateAD26OwnerPopupForActive:(BOOL)active
++    {
++        static unsigned logCount;
++        enum ad26_popup_transition transition =
++            ad26_popup_transition(&ad26PopupPresentation, ad26OwnerPopup, active,
++                                  [self alphaValue], [self ignoresMouseEvents]);
++        switch (transition)
++        {
++            case AD26_POPUP_SUPPRESS:
++                [self setIgnoresMouseEvents:YES];
++                [self setAlphaValue:0.0];
++                break;
++            case AD26_POPUP_RESTORE:
++                [self setAlphaValue:ad26PopupPresentation.requested_alpha];
++                [self setIgnoresMouseEvents:ad26PopupPresentation.requested_ignores_mouse];
++                break;
++            default:
++                if (ad26PopupPresentation.suppressed)
++                {
++                    if (![self ignoresMouseEvents]) [self setIgnoresMouseEvents:YES];
++                    if ([self alphaValue] != 0.) [self setAlphaValue:0.];
++                }
++                break;
++        }
++        if (ad26PopupTrace && logCount < 128 && [self isVisible])
++        {
++            ++logCount;
++            fprintf(stderr, "[ad26-popup-cocoa] hwnd=%p window=%ld active=%d level=%ld admitted=%d suppressed=%d transition=%d\n",
++                hwnd, (long)[self windowNumber], active, (long)[self level], ad26OwnerPopup,
++                ad26PopupPresentation.suppressed, transition);
++        }
++    }
++
++    - (void) setMacDrvAlpha:(CGFloat)alpha
++    {
++        [self setAlphaValue:ad26_popup_requested_alpha(&ad26PopupPresentation, alpha)];
++    }
++
+     - (void) setMacDrvState:(const struct macdrv_window_state*)state
+     {
+         NSWindowCollectionBehavior behavior;
+ 
+         self.disabled = state->disabled;
+         self.noForeground = state->no_foreground;
+-        [self setIgnoresMouseEvents:state->ignores_mouse_events];
++        if (ad26OwnerPopup != !!state->ad26_owner_popup)
++        {
++            ad26OwnerPopup = !!state->ad26_owner_popup;
++            [self setHidesOnDeactivate:ad26OwnerPopup];
++        }
++        ad26PopupTrace = !!state->ad26_popup_trace;
++        [self updateAD26OwnerPopupForActive:[NSApp isActive]];
++        [self setIgnoresMouseEvents:ad26_popup_requested_ignores(&ad26PopupPresentation,
++                                                              state->ignores_mouse_events)];
+ 
+         if (self.floating != state->floating)
+         {
+@@ -2888,6 +2936,7 @@
+             if (activate)
+                 [controller tryToActivateIgnoringOtherApps:YES];
+ 
++            [self updateAD26OwnerPopupForActive:[NSApp isActive]];
+             NSDisableScreenUpdates();
+ 
+             if ([self becameEligibleParentOrChild])
+@@ -4891,7 +4940,7 @@
+     WineWindow* window = (WineWindow*)w;
+ 
+     OnMainThread(^{
+-        [window setAlphaValue:alpha];
++        [window setMacDrvAlpha:alpha];
+     });
+ }
+ }
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -494,6 +494,8 @@
+     unsigned int    minimized:1;
+     unsigned int    minimized_valid:1;
+     unsigned int    maximized:1;
++    unsigned int    ad26_owner_popup:1;
++    unsigned int    ad26_popup_trace:1;
+ };
+ 
+ struct window_surface;
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -37,6 +37,8 @@
+ #include "macdrv.h"
+ #include "wine/server.h"
+ #include "wine/list.h"
++#include <stdio.h>
++#include "ad26_popup_policy.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
+ 
+@@ -305,6 +307,94 @@
+ /***********************************************************************
+  *              get_cocoa_window_state
+  */
++/* Private review only. Known CM DevExpress roles are hypotheses in AD26
++ * until real window metadata confirms them. No title or path inspection. */
++static BOOL ad26_popup_flag(const char *name)
++{
++    const char *value = getenv(name);
++    return value && !strcmp(value, "1");
++}
++
++static BOOL ad26_popup_read_class(HWND hwnd, WCHAR *cls, unsigned size)
++{
++    UNICODE_STRING name = {0, size * sizeof(*cls), cls};
++    int len;
++    if (!hwnd) return FALSE;
++    len = NtUserGetClassName(hwnd, FALSE, &name);
++    /* win32u returns the copied character count, not UNICODE_STRING.Length.
++     * Reject a full buffer conservatively to avoid a truncated match. */
++    if (len <= 0 || len >= size - 1) { cls[0] = 0; return FALSE; }
++    cls[len] = 0;
++    return TRUE;
++}
++
++static enum ad26_popup_role ad26_popup_role(const WCHAR *cls)
++{
++    if (!wcscmp(cls, u"TDocumentForm")) return AD26_POPUP_DOCUMENT;
++    if (!wcscmp(cls, u"TdxRibbonApplicationMenuControl") ||
++        !wcscmp(cls, u"TdxBarSubMenuControl")) return AD26_POPUP_MENU;
++    if (!wcscmp(cls, u"TdxBarShadowPart")) return AD26_POPUP_SHADOW;
++    return AD26_POPUP_UNKNOWN;
++}
++
++/* Log only bounded syntactic class identifiers, never captions, raw paths
++ * or arbitrary strings. Unknown/non-identifier forms are redacted. */
++static void ad26_popup_class_label(const WCHAR *cls, char *out, unsigned size)
++{
++    unsigned n = 0;
++    for (; cls[n] && n + 1 < size; ++n)
++    {
++        WCHAR c = cls[n];
++        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++              (c >= '0' && c <= '9') || c == '_' || c == '.')) break;
++        out[n] = c;
++    }
++    if (!n || cls[n]) { strcpy(out, "<unknown>"); return; }
++    out[n] = 0;
++}
++
++static void ad26_popup_state(HWND hwnd, DWORD style, DWORD ex_style, struct macdrv_window_state *state)
++{
++    static unsigned log_count;
++    BOOL enabled = ad26_popup_flag("WINE_MAC_AD26_OWNER_POPUPS");
++    BOOL trace = ad26_popup_flag("WINE_MAC_AD26_POPUP_TRACE");
++    const WCHAR *image, *base;
++    HWND owner, root;
++    DWORD owner_pid = 0, root_pid = 0;
++    BOOL owner_same, root_same, root_enabled, is_modal;
++    WCHAR cls[96] = {0}, owner_cls[96] = {0}, root_cls[96] = {0};
++    char cls_label[96], owner_label[96], root_label[96];
++
++    if (!enabled && !trace) return;
++    image = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
++    if (!image) return;
++    base = wcsrchr(image, '\\');
++    if (wcsicmp(base ? base + 1 : image, u"X2.EXE") ||
++        !(style & WS_POPUP) || (style & WS_CHILD) || !(ex_style & WS_EX_TOPMOST)) return;
++    owner = NtUserGetWindowRelative(hwnd, GW_OWNER);
++    root = NtUserGetAncestor(hwnd, GA_ROOTOWNER);
++    owner_same = owner && NtUserGetWindowThread(owner, &owner_pid) && owner_pid == GetCurrentProcessId();
++    root_same = root && root != hwnd && NtUserGetWindowThread(root, &root_pid) && root_pid == GetCurrentProcessId();
++    root_enabled = root_same && NtUserIsWindowEnabled(root);
++    is_modal = (ex_style & WS_EX_DLGMODALFRAME) || (style & WS_DLGFRAME);
++    if (!ad26_popup_read_class(hwnd, cls, ARRAY_SIZE(cls))) return;
++    if (owner_same) ad26_popup_read_class(owner, owner_cls, ARRAY_SIZE(owner_cls));
++    if (root_same) ad26_popup_read_class(root, root_cls, ARRAY_SIZE(root_cls));
++    state->ad26_owner_popup = ad26_popup_matches(enabled, true, true, false, true,
++        owner_same, root_same, root && root != hwnd, root_enabled, is_modal,
++        ad26_popup_role(cls), ad26_popup_role(owner_cls), ad26_popup_role(root_cls));
++    state->ad26_popup_trace = trace;
++    if (trace && __atomic_fetch_add(&log_count, 1, __ATOMIC_RELAXED) < 128)
++    {
++        ad26_popup_class_label(cls, cls_label, sizeof(cls_label));
++        ad26_popup_class_label(owner_cls, owner_label, sizeof(owner_label));
++        ad26_popup_class_label(root_cls, root_label, sizeof(root_label));
++        fprintf(stderr, "[ad26-popup] hwnd=%p owner=%p root=%p class=%s ownerclass=%s rootclass=%s style=%08x ex=%08x ownerSame=%d rootSame=%d rootEnabled=%d modal=%d admitted=%d\n",
++            hwnd, owner_same ? owner : NULL, root_same ? root : NULL, cls_label, owner_label, root_label,
++            (unsigned)style, (unsigned)ex_style, owner_same, root_same, root_enabled, is_modal, state->ad26_owner_popup);
++    }
++}
++
+ static void get_cocoa_window_state(struct macdrv_win_data *data,
+                                    DWORD style, DWORD ex_style,
+                                    struct macdrv_window_state* state)
+@@ -318,6 +408,7 @@
+         state->ignores_mouse_events = TRUE;
+     }
+     state->floating = (ex_style & WS_EX_TOPMOST) != 0;
++    ad26_popup_state(data->hwnd, style, ex_style, state);
+     state->excluded_by_expose = state->excluded_by_cycle =
+         (!(ex_style & WS_EX_APPWINDOW) &&
+          (NtUserGetWindowRelative(data->hwnd, GW_OWNER) || (ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))));
