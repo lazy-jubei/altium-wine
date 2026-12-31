@@ -32,9 +32,9 @@ WINEDEBUG_RUN="${ALTIUM_WINEDEBUG:-fixme-all}"   # override per run: ALTIUM_WINE
 # installer and lacks the Altium fixes; see README). The patches are for staging 11.16 only.
 USE_PATCHED_WINE=1
 
-# Both options default to 1 for all Altium versions. Set either to 0 in config.local.sh.
+# Ctrl+Shift wheel fix defaults to 1 for all Altium versions. RAM mappings default to 1 on native Intel only.
 # AD_CTRL_SHIFT_WHEEL=1  # Restore a vertical wheel event for Ctrl+Shift layer switching.
-# AD_RAM_MAPPINGS=1     # Back anonymous Wine mappings with a 2 GiB RAM disk.
+# AD_RAM_MAPPINGS=1     # Intel only: back anonymous Wine mappings with a 2 GiB RAM disk.
 
 # AD17's CefSharp Home page/reports: avoid a spinning Chromium GPU process.
 # This does not change CAD rendering. Set to 0 to test Chromium's GPU path.

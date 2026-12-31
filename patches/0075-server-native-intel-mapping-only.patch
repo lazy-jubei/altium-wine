@@ -1,0 +1,72 @@
+From: Altium-on-Wine kit
+Subject: server: limit mapping shutdown mitigation to native Intel macOS
+
+Applies after 0048 and 0061. Never redirect mapping backings or lazily resize
+CoreCLR sections on Apple Silicon, Rosetta, or unknown hosts.
+
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -29,6 +29,10 @@
+ #include <sys/stat.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
++#if defined(__APPLE__) && defined(__x86_64__)
++# include <errno.h>
++# include <sys/sysctl.h>
++#endif
+ #ifdef HAVE_LINUX_MEMFD_H
+ # include <linux/memfd.h>
+ #endif
+@@ -321,6 +325,34 @@
+     return (ret != MAP_FAILED);
+ }
+ 
++/* Shutdown-lag mitigation is native Intel macOS only. An unavailable
++ * capability OID (ENOENT) is normal on native Intel; every other error,
++ * unexpected value/size, or positive ARM/translation report disables it. */
++#if defined(__APPLE__) && defined(__x86_64__)
++static bool absent_or_zero_sysctl( const char *name )
++{
++    int value = -1;
++    size_t size = sizeof(value);
++
++    if (sysctlbyname( name, &value, &size, NULL, 0 ) == -1) return errno == ENOENT;
++    return size == sizeof(value) && value == 0;
++}
++#endif
++
++static bool native_intel_mapping_host(void)
++{
++#if defined(__APPLE__) && defined(__x86_64__)
++    static int native = -1;
++
++    if (native == -1)
++        native = absent_or_zero_sysctl( "sysctl.proc_translated" ) &&
++                 absent_or_zero_sysctl( "hw.optional.arm64" );
++    return native;
++#else
++    return false;
++#endif
++}
++
+ /* A private directory can hold transient mapping files independently of the prefix. */
+ static int open_mapping_dir(void)
+ {
+@@ -328,7 +360,7 @@
+     struct stat st;
+     int fd;
+ 
+-    if (!path || !*path) return -1;
++    if (!native_intel_mapping_host() || !path || !*path) return -1;
+     if (path[0] != '/') goto fallback;
+     fd = open( path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC );
+     if (fd != -1)
+@@ -1583,7 +1615,7 @@
+ #ifdef __APPLE__
+     /* Match only the unnamed, pagefile-backed, executable reservation used by
+      * 64-bit CoreCLR. Real files and ordinary sections keep their usual path. */
+-    data.lazy_backing = !data.fd && !params.name.len && data.flags == SEC_RESERVE &&
++    data.lazy_backing = native_intel_mapping_host() && !data.fd && !params.name.len && data.flags == SEC_RESERVE &&
+                         data.size == (2ULL << 40) && (req->access & SECTION_MAP_EXECUTE) &&
+                         data.file_access == (FILE_READ_DATA | FILE_WRITE_DATA);
+ #endif

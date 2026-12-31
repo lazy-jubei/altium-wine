@@ -178,7 +178,19 @@ use_wine_app() {
 
 require_wine() { select_wine || die "Wine isn't installed yet. Run: bash \"$KIT_DIR/altium-wine.sh\" setup"; }
 
+# Native Intel only, even when the x86_64 shell runs under Rosetta.
+# -i suppresses unknown OIDs (normal on Intel), but nonzero status or
+# unexpected/positive values fail closed without touching a RAM mount.
+is_intel_mapping_host() {
+    local arm translated
+    [ "$(uname -m)" = x86_64 ] || return 1
+    arm="$(/usr/sbin/sysctl -in hw.optional.arm64)" || return 1
+    translated="$(/usr/sbin/sysctl -in sysctl.proc_translated)" || return 1
+    case "$arm:$translated" in :|0:|:0|0:0) return 0 ;; *) return 1 ;; esac
+}
+
 wine_env() {  # wine_env WINEDEBUG_VALUE
+    if ! is_intel_mapping_host; then unset ALTIUM_WINE_MAPPING_DIR; fi
     export WINEPREFIX="$PREFIX"
     export WINEDEBUG="${1:--all}"
     local ov="winemenubuilder.exe=d"
@@ -945,6 +957,11 @@ select_ad26_dxmt() {
 }
 
 configure_ram_mappings() {
+    # Apple Silicon always uses the ordinary filesystem backing directory.
+    if ! is_intel_mapping_host; then
+        unset ALTIUM_WINE_MAPPING_DIR
+        return 0
+    fi
     [ "${AD_RAM_MAPPINGS:-${AD26_RAM_MAPPINGS:-1}}" = "1" ] &&
         [ -z "${ALTIUM_WINE_MAPPING_DIR:-}" ] || return 0
     if ! LC_ALL=C grep -aFq 'ALTIUM_WINE_MAPPING_DIR' "$WINESERVER"; then

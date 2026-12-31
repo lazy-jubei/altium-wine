@@ -356,6 +356,18 @@ Windows section size, access permissions and committed ranges are unchanged.
 A view near the end of the reservation can still require a large file.
 The RAM mapping option continues to select the backing directory.
 
+Patch `0075` restricts both private mapping-directory redirection and the
+lazy CoreCLR backing to native Intel macOS. An x86-64 Wine server translated
+by Rosetta uses the ordinary Wine backing and full logical section size.
+On an M4 Air (macOS 15.8.4), stock Wine with a verified MoltenVK library
+passed 18 controlled scratch trials including the original 2 TiB section
+with 70 MiB physically allocated. With tracing, its final backing-file
+close took 1.496 ms and the independent system-volume write heartbeat
+never stalled. This is synthetic evidence, not a full licensed editor
+shutdown or proof of the intermittent hardware watchdog's cause. Preserve
+the known Intel mitigation, avoid the APFS RAM-image hang on Apple Silicon.
+
+
 On an Intel Mac running macOS 15.8.3, two patched Altium 26.12.2 shutdowns
 with the same LimeSDR board used 192 MiB logical files on the system volume.
 The file closes took 30 and 44 ms. The longest independent writes were
@@ -523,7 +535,9 @@ receive the expected event. Set `AD_CTRL_SHIFT_WHEEL=0` in `config.local.sh` to
 disable it. The launcher still accepts `ALTIUM_CTRL_SHIFT_WHEEL` when
 `AD_CTRL_SHIFT_WHEEL` is unset.
 
-RAM-backed Wine mappings are enabled by default for every Altium version. The
+RAM-backed Wine mappings are enabled by default for every Altium version
+on native Intel macOS only. Apple Silicon (including Rosetta) skips RAM-image
+creation and the alternate backing directory. The
 option needs the macOS Command Line Tools and a wineserver built with patch
 `0048`. The launcher prepares or reuses a 2 GiB APFS RAM disk at
 `/Volumes/AltiumWineRAM` for anonymous mapping files. Project files and permanent
@@ -541,8 +555,8 @@ with two boards each, with 5.2 million writes (162 GB), with a full disk or with
 sparse file. Little memory was free when it happened. The check doesn't help a session
 that is already running.
 
-Set `AD_RAM_MAPPINGS=0` in `config.local.sh` to disable automatic RAM mapping
-setup. The launcher still accepts `AD26_RAM_MAPPINGS` when `AD_RAM_MAPPINGS` is
+On Intel, set `AD_RAM_MAPPINGS=0` in `config.local.sh` to disable automatic RAM mapping
+setup. On Apple Silicon this setting cannot activate the Intel path. The launcher still accepts `AD26_RAM_MAPPINGS` when `AD_RAM_MAPPINGS` is
 unset. Changes to the mapping directory take effect after the prefix's wineserver
 exits and restarts.
 
