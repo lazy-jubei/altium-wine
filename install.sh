@@ -129,7 +129,7 @@ main() {
     [ "$(uname -s)" = "Darwin" ] || die "This is for macOS."
     local arm=0 osver
     [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] && arm=1
-    [ $arm = 1 ] || warn "This Mac isn't Apple Silicon. The kit was only tested on Apple Silicon."
+    [ $arm = 1 ] || say "Intel Mac detected. Tested on macOS 15 with Altium Designer 26.12 on Intel; hardware/renderer coverage varies by system."
     osver="$(sw_vers -productVersion)"
     [ "${osver%%.*}" -ge 13 ] 2>/dev/null || warn "macOS $osver is older than anything tested (macOS 15)."
     [ ${#root} -le 70 ] || die "Install path too long for Wine (${#root} chars): $root"

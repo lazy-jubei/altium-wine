@@ -37,6 +37,7 @@ fi
 . "$KIT_DIR/tools/ad26-schematic-profile.sh"
 . "$KIT_DIR/tools/ad26-depth-transition-profile.sh"
 . "$KIT_DIR/tools/ad26-webview2-watchdog.sh"
+. "$KIT_DIR/tools/document-argv.sh"
 ALTIUM_DIR="$(cd "$KIT_DIR/.." && pwd)"
 LOG_DIR="$KIT_DIR/logs"
 TS="$(date +%Y%m%d-%H%M%S)"
@@ -1025,7 +1026,12 @@ cmd_run() {
         status=0
         /usr/bin/lockf -s -t 15 9 || status=$?
     fi
-    [ "$status" != 0 ] || hold_run_lock
+    if [ "$status" = 0 ]; then
+        # This newly acquired run owns the previous session's stop marker.
+        # Clear it before setup/argv conversion, never after a new stop.
+        rm -f "$WORK_ROOT/.altium-stopped"
+        hold_run_lock
+    fi
     exec 9>&-
     case "$status" in
         0) run_editor "$@" ;;
@@ -1077,8 +1083,12 @@ run_editor() {
             say "Altium Designer or its installer is already running in this prefix."
             return 0
         fi
+        # Explicit Force Quit and Reopen starts a new session after cleanup.
+        rm -f "$WORK_ROOT/.altium-stopped"
     fi
+    document_argv_stopped && return 0
     ensure_setup
+    document_argv_stopped && return 0
     local exe wine_exe metal_init="" relative_exe
     exe="$(find_altium_exe)"
     [ -n "$exe" ] || die "No Altium (X2.EXE or DXP.EXE) under C:\\Program Files yet. Install first."
@@ -1177,21 +1187,25 @@ run_editor() {
     esac
     # Altium interprets a Unix path as a new, empty document name. Translate
     # existing local files while retaining Windows paths and command switches.
-    local arg converted windows_args=()
+    local arg convert_status windows_args=()
     for arg in "$@"; do
-        if [ -e "$arg" ]; then
-            converted="$(WINEDEBUG=-all "$WINE" winepath -w "$arg" 2>/dev/null)" \
-                || die "Couldn't translate document path: $arg"
-            windows_args+=("$converted")
-        else
-            windows_args+=("$arg")
+        convert_status=0
+        document_argv_translate "$arg" || convert_status=$?
+        if [ "$convert_status" = 125 ] || document_argv_stopped; then
+            return 0
         fi
+        if [ "$convert_status" = 124 ]; then
+            die "Timed out translating document path: $arg"
+        fi
+        [ "$convert_status" = 0 ] || die "Couldn't translate document path: $arg"
+        windows_args+=("$DOCUMENT_ARGV_RESULT")
     done
-    rm -f "$WORK_ROOT/.altium-stopped"
+    document_argv_stopped && return 0
     case "$exe" in *X2.EXE|*x2.exe) start_model_helper ;; esac
     ad26_schematic_profile_configure "$exe"
     ad26_depth_transition_configure "$exe"
     ad26_native_open_configure "$exe"
+    document_argv_stopped && return 0
     local started=$SECONDS rc=0
     if [ "${#windows_args[@]}" -eq 0 ]; then
         launch_logged altium "$(dirname "$exe")" "$wine_exe" || rc=$?
