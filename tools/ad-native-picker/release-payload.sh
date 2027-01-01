@@ -95,3 +95,9 @@ ad_native_pcb_save_admitted() {
         [ "$6" = MacPro7,1 ] && [ "$7" = 15.8.3 ] &&
         [ "$8" = "$ad_native_open_editor_sha" ]
 }
+
+# Separate default-off ARM new-target Save qualification; same exact existing Open host gate.
+ad_native_pcb_save_arm_admitted() {
+    [ "$1" = 1 ] && [ "$2" = 1 ] &&
+        ad_native_open_arm_review_admitted "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}"
+}

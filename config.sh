@@ -126,3 +126,5 @@ AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-auto}"
 
 # Exact validated Intel new-target PCB Save Copy As; 0 opts out. ARM remains stock.
 AD26_NATIVE_PCB_NEW_SAVE_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}"
+# Qualification only: explicit ARM PCB Save review within the exact native Open profile.
+AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW-0}"

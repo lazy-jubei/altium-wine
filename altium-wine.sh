@@ -58,6 +58,7 @@ USE_PATCHED_WINE=0
 DWM_COMPOSITION_OFF=0
 ad26_external_via_off=0; [ "${AD26_AMD_VIA_SPLIT-}" != 0 ] || ad26_external_via_off=1
 ad26_external_schematic_off=0; [ "${AD26_SCHEMATIC_IMPROVEMENTS-}" != 0 ] || ad26_external_schematic_off=1
+ad26_external_arm_save_off=0; [ "${AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW-}" != 0 ] || ad26_external_arm_save_off=1
 ad26_external_save_off=0; [ "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-}" != 0 ] || ad26_external_save_off=1
 ad26_external_popup_off=0; [ "${AD26_OWNER_POPUPS_REVIEW-}" != 0 ] || ad26_external_popup_off=1
 # shellcheck source=config.sh
@@ -68,6 +69,8 @@ ad26_external_popup_off=0; [ "${AD26_OWNER_POPUPS_REVIEW-}" != 0 ] || ad26_exter
 [ "$ad26_external_schematic_off" != 1 ] || AD26_SCHEMATIC_IMPROVEMENTS=0
 [ "$ad26_external_popup_off" != 1 ] || AD26_OWNER_POPUPS_REVIEW=0
 [ "$ad26_external_save_off" != 1 ] || AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0
+[ "$ad26_external_arm_save_off" != 1 ] || AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW=0
+unset ad26_external_arm_save_off
 unset ad26_external_save_off
 unset ad26_external_popup_off
 unset ad26_external_schematic_off
@@ -1095,12 +1098,19 @@ ad26_native_open_configure() {
     fi
     export WINE_MAC_FILE_DIALOG_HELPER="$helper/ad-native-picker"
     export WINE_MAC_FILE_DIALOG_INTERACTIVE=1 WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT=1
-    # Exact verified Intel new-target PCB Save Copy As only. The shared signed
-    # x64 runtime verification (introduced for ARM Open) is also required here.
-    # Native Open, ARM Save, legacy and arbitrary Save profiles remain separate.
-    if [ "$route" = intel ] && \
+    # Existing Intel admission remains unchanged. ARM qualification requires
+    # a separate literal opt-in in addition to the exact native Open route.
+    local save_route=0
+    if [ "$route" = intel ] &&
        ad_native_pcb_save_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}" "$arch" "$vendor" "$arm" "$translated" \
-           "$(/usr/sbin/sysctl -n hw.model 2>/dev/null || true)" "$version" "$editor_sha" && \
+           "$(/usr/sbin/sysctl -n hw.model 2>/dev/null || true)" "$version" "$editor_sha"; then
+        save_route=1
+    elif [ "$route" = arm-review ] &&
+       ad_native_pcb_save_arm_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}" "${AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW-0}" \
+           "${AD26_NATIVE_OPEN-1}" "${AD26_NATIVE_OPEN_ARM_REVIEW-1}" "$arch" "$arm" "$translated" "$model" "$version" "$editor_sha"; then
+        save_route=1
+    fi
+    if [ "$save_route" = 1 ] && \
        ad_native_open_verify_arm_runtime "$EDITOR_LOADER" "$EDITOR_ARGV0" "$WINE_BIN_DIR" "$PREFIX" "$helper" && \
        ad_native_open_hash_matches "${WINE_BIN_DIR%/bin}/lib/wine/x86_64-unix/winemac.so" 18ebd90568fea0b9eb135a7de41e8fac92497e801bc1530dd56d15c0ea4d4c8a; then
         export WINE_MAC_FILE_DIALOG_RELEASE_PCB_ONLY=1 WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE=1
