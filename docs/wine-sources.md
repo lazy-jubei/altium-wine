@@ -224,3 +224,13 @@ Desktop I/O or permission mediation. Unsupported hosts and profiles remain
 stock; RC7 separately validates native Open and ordinary (eager) Windows
 fallback only on the exact admitted Apple Silicon profile. No ARM lazy
 Desktop expansion change.
+
+### AD26 owner-only popup presentation (RC8)
+
+The exact v2 patch under tools/ad26-popup-review applies to the RC7 Wine 11.16
+native source after its schematic/continuity patches (0071–0074); the normal
+source builder includes 0076. The signed prebuilt module is derived from the
+same tested code with matching headers and unchanged other native objects,
+and retains the usual Wine/ntdll/win32u dependencies. Build-from-source modules
+must still match launcher hash admission before any exact default is enabled.
+See [popup compatibility and source notes](../tools/ad26-popup-review/README.md).

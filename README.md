@@ -98,3 +98,13 @@ Existing absolute local file paths use the verified standard `Z:` mapping
 without starting a separate Wine path-conversion client. Nonstandard mappings
 retain a bounded normal conversion, and intentional early stops are respected.
 See [the path conversion QA and limitations](docs/document-argv.md).
+
+### macOS menu foreground behavior (RC8 preview)
+
+On the verified Apple Silicon profile, Altium's File, document-tab context and
+command-search popups now disappear and stop intercepting input when another
+application is foreground. They restore normally on returning to Altium.
+Only the exact observed menu/shadow roles are admitted; modal dialogs,
+unknown profiles, and other applications keep stock behavior. Set
+`AD26_OWNER_POPUPS_REVIEW=0` to opt out. The Intel profile is not default-on
+until separately qualified. See [popup compatibility](tools/ad26-popup-review/README.md).

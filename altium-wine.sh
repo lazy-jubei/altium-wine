@@ -58,12 +58,15 @@ USE_PATCHED_WINE=0
 DWM_COMPOSITION_OFF=0
 ad26_external_via_off=0; [ "${AD26_AMD_VIA_SPLIT-}" != 0 ] || ad26_external_via_off=1
 ad26_external_schematic_off=0; [ "${AD26_SCHEMATIC_IMPROVEMENTS-}" != 0 ] || ad26_external_schematic_off=1
+ad26_external_popup_off=0; [ "${AD26_OWNER_POPUPS_REVIEW-}" != 0 ] || ad26_external_popup_off=1
 # shellcheck source=config.sh
 [ -f "$KIT_DIR/config.sh" ] && . "$KIT_DIR/config.sh"
 # Machine-specific settings (written by install.sh, kept across kit updates).
 [ -f "$KIT_DIR/config.local.sh" ] && . "$KIT_DIR/config.local.sh"
 [ "$ad26_external_via_off" != 1 ] || AD26_AMD_VIA_SPLIT=0
 [ "$ad26_external_schematic_off" != 1 ] || AD26_SCHEMATIC_IMPROVEMENTS=0
+[ "$ad26_external_popup_off" != 1 ] || AD26_OWNER_POPUPS_REVIEW=0
+unset ad26_external_popup_off
 unset ad26_external_schematic_off
 unset ad26_external_via_off
 ad26_depth_transition_clear
@@ -1093,15 +1096,16 @@ ad26_native_open_configure() {
         export WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP=1
     fi
 }
-# Private exact popup review only. Do not admit inherited raw driver flags.
+# Exact guarded AD26 inactive-popup compatibility. Never admit inherited raw driver flags.
 ad26_popup_review_clear() {
     unset WINE_MAC_AD26_POPUP_TRACE WINE_MAC_AD26_OWNER_POPUPS
 }
 ad26_popup_review_configure() {
     ad26_popup_review_clear
-    [ "${AD26_POPUP_TRACE_REVIEW-0}" = 1 ] || [ "${AD26_OWNER_POPUPS_REVIEW-0}" = 1 ] || return 0
+    local requested="${AD26_OWNER_POPUPS_REVIEW-auto}"
+    case "$requested" in auto|1) ;; *) [ "${AD26_POPUP_TRACE_REVIEW-0}" = 1 ] || return 0;; esac
     [ "$(uname -s)" = Darwin ] || return 0
-    local exe="$1" arch arm translated vendor version major model editor_sha driver helper
+    local exe="$1" arch arm translated vendor version major model editor_sha driver helper route fix=0
     case "${exe##*/}" in X2.EXE|x2.exe) ;; *) return 0;; esac
     [ -f "$exe" ] && [ ! -L "$exe" ] || return 0
     . "$KIT_DIR/tools/ad-native-picker/release-payload.sh"
@@ -1115,17 +1119,22 @@ ad26_popup_review_configure() {
     ad_native_open_hash_matches "$driver" 18ebd90568fea0b9eb135a7de41e8fac92497e801bc1530dd56d15c0ea4d4c8a || return 0
     /usr/bin/codesign --verify --strict "$driver" 2>/dev/null || return 0
     if ad_native_open_profile_admitted 1 "$arch" "$vendor" "$arm" "$translated" "$major" "$editor_sha"; then
-        :
+        route=intel
     else
         model="$(/usr/sbin/sysctl -n hw.model 2>/dev/null || true)"
         helper="$KIT_DIR/modules/ad-native-picker"
         ad_native_open_arm_review_admitted 1 1 "$arch" "$arm" "$translated" "$model" "$version" "$editor_sha" || return 0
         ad_native_open_verify_arm_runtime "$EDITOR_LOADER" "$EDITOR_ARGV0" "$WINE_BIN_DIR" "$PREFIX" "$helper" || return 0
         ad_native_open_verify_helper "$helper" || return 0
+        route=air
     fi
+    . "$KIT_DIR/tools/ad26-popup-review/policy.sh"
+    ad26_popup_owner_requested "$requested" "$route" && fix=1
     [ "${AD26_POPUP_TRACE_REVIEW-0}" != 1 ] || export WINE_MAC_AD26_POPUP_TRACE=1
-    [ "${AD26_OWNER_POPUPS_REVIEW-0}" != 1 ] || export WINE_MAC_AD26_OWNER_POPUPS=1
-    say "Using exact private AD26 popup review profile (trace=${AD26_POPUP_TRACE_REVIEW-0}, fix=${AD26_OWNER_POPUPS_REVIEW-0})"
+    [ "$fix" != 1 ] || export WINE_MAC_AD26_OWNER_POPUPS=1
+    if [ "$fix" = 1 ] || [ "${AD26_POPUP_TRACE_REVIEW-0}" = 1 ]; then
+        say "Using verified AD26 popup profile (trace=${AD26_POPUP_TRACE_REVIEW-0}, fix=$fix)"
+    fi
     return 0
 }
 run_editor() {

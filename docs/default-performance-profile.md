@@ -57,3 +57,9 @@ See the [schematic QA summary](graphics-v162-preview.md) and [AMD transition
 review](amd-mvk-depth-transition-preview.md) for test evidence and limits.
 The exact release-binary schematic guard is not a general cross-platform
 performance claim.
+
+- `AD26_OWNER_POPUPS_REVIEW=auto`: inactive-popup presentation enabled only
+  on the exact independently tested Apple Silicon profile. Explicit 0 opts
+  out; Intel remains default off (explicit 1 is an exact-profile review only).
+  `AD26_POPUP_TRACE_REVIEW=0` by default. No application activation or
+  blanket topmost policy change.

@@ -1,5 +1,5 @@
-# Private AD26 inactive transient popup review
-Not released or GUI qualified. Air real File menu and borders occupied layer21
+# AD26 inactive transient popup compatibility (RC8)
+Actual Apple Silicon GUI qualification passed. Air real File menu and borders occupied layer21
 while the editor was inactive; the main editor was layer0. RC7's
 adjustWindowLevels forces all Wine topmost windows above the Dock independent
 of app activation. This is an intentional broad Wine policy, not an Intel-only
@@ -7,8 +7,8 @@ feature. Do not remove it globally.
 
 Patch applies against exact RC7-equivalent winemac source (published module
 SHA df2ed4676b8fbc789cbbbe0b4931065172a58e943c9a9e34bcaa6e76cd6874d0).
-First run trace only, AD26_POPUP_TRACE_REVIEW=1 and
-AD26_OWNER_POPUPS_REVIEW=0. Log capped128 Win32 candidate records and capped128
+Optional diagnostics: AD26_POPUP_TRACE_REVIEW=1 and
+AD26_OWNER_POPUPS_REVIEW=0. Diagnostics default off. Log capped128 Win32 candidate records and capped128
 Cocoa ID/active/level/state records, no captions, user paths, pixels or input.
 Unknown classes are never given altered presentation.
 Actual trace-only Air test independently confirmed File TxpBarSubMenuControl,
@@ -23,8 +23,10 @@ Actual Cocoa active was sometimes true even with foreign LaunchServices
 foreground. V2 requires both Cocoa active and public NSWorkspace frontmost
 application PID exactly matching the editor process. Documented workspace
 activate/deactivate notifications recheck current foreground on main queue;
-no activation or focus-stealing operation is performed. Test actual
-foreground selection and inactive suppression before any default promotion.
+no activation or focus-stealing operation is performed. Actual Air foreground File/search palettes remained alpha1; switching to another app
+restored alpha0 without hit interception. Native File/tab/search and associated
+shadows were all verified in inactive mode, while editor stayed alpha1. Esc
+closed menus normally. User independently confirmed the issue was fixed.
 Preserve native topmost semantics, modal/native picker, focus, owner order
 and Win32 visibility. Inactive exact classified panels only have temporary
 effective alpha zero and ignore mouse events. Activation or declassification
@@ -37,6 +39,8 @@ three exported symbol names, x86_64 and strict ad-hoc module signature
 verified. Debug-only paths stripped; no private path string markers remain.
 Candidate module SHA 18ebd90568fea0b9eb135a7de41e8fac92497e801bc1530dd56d15c0ea4d4c8a.
 Existing signed app/helper/server and all other release modules remain exact.
-Mode controls default off and are scoped to exact known Intel or Air
-host/editor/driver profile; ARM signed loader/runtime and helper guard retained.
-No installed changes, publication, or new app identity.
+The default auto admits only the actual qualified Apple Silicon Mac16,12, macOS
+15.8.4, native/translated shell, exact editor and signed Wine/helper/driver
+profile; 0 explicitly opts out, 1 allows exact Intel testing (not default).
+Trace remains 0. Other apps, unknown profiles and modal/unknown classes retain
+stock behavior. The signed app identity is unchanged.

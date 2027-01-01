@@ -119,6 +119,7 @@ AD26_DXVK_DIR="${AD26_DXVK_DIR:-}"
 # Set "y" or "n" to force it. Checked each time Altium starts.
 RETINA_MODE="auto"
 
-# Private exact popup diagnostic and owner-only candidate, independently off.
+# Exact inactive-popup compatibility: auto enables only the qualified Apple Silicon profile.
+# 0 opts out; explicit 1 permits reviewed exact Intel profile testing. Trace remains off.
 AD26_POPUP_TRACE_REVIEW="${AD26_POPUP_TRACE_REVIEW-0}"
-AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-0}"
+AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-auto}"
