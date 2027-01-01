@@ -1,4 +1,4 @@
-# AD26 inactive transient popup compatibility (RC8)
+# AD26 inactive transient popup compatibility
 Actual Apple Silicon GUI qualification passed. Air real File menu and borders occupied layer21
 while the editor was inactive; the main editor was layer0. RC7's
 adjustWindowLevels forces all Wine topmost windows above the Dock independent
@@ -38,9 +38,8 @@ all others reused; exact original ntdll and win32u dependency names,
 three exported symbol names, x86_64 and strict ad-hoc module signature
 verified. Debug-only paths stripped; no private path string markers remain.
 Candidate module SHA 18ebd90568fea0b9eb135a7de41e8fac92497e801bc1530dd56d15c0ea4d4c8a.
-Existing signed app/helper/server and all other release modules remain exact.
-The default auto admits only the actual qualified Apple Silicon Mac16,12, macOS
-15.8.4, native/translated shell, exact editor and signed Wine/helper/driver
-profile; 0 explicitly opts out, 1 allows exact Intel testing (not default).
+At RC8, the existing signed app/helper/server and all other release modules remained exact.
+The final default 1 admits only the separately qualified Apple Silicon Mac16,12, macOS
+15.8.4, native/translated shell or Intel MacPro7,1, macOS 15.8.3, exact editor and signed Wine/helper/driver profile. The previous auto value retains Apple Silicon-only behavior; 0 explicitly opts out. Actual Intel foreground menu windows were visible (alpha 1); the same verified inactive role was suppressed when another app was frontmost.
 Trace remains 0. Other apps, unknown profiles and modal/unknown classes retain
 stock behavior. The signed app identity is unchanged.
