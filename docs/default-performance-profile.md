@@ -32,7 +32,7 @@ Keep `AD26_RENDERER=dxvk`, `AD26_WPF_HARDWARE=auto`, and
 `RETINA_MODE=auto`; these choices already reflect the existing supported
 renderer and capability checks, not a switch to force experimental modes.
 
-## Native Open (RC7)
+## Native file dialogs
 
 - `AD26_NATIVE_OPEN=1` and `AD26_NATIVE_OPEN_LAZY_DESKTOP=1` are requested
   by default only within the exact tested genuine Intel macOS 15+ editor
@@ -43,7 +43,7 @@ renderer and capability checks, not a switch to force experimental modes.
   separately validated for native Open and explicit stock fallback; its
   `AD26_NATIVE_OPEN_ARM_REVIEW=1` is guarded default-on. Explicit 0 opts out.
   ARM never enables lazy Desktop. Other host/editor/payload mismatches
-  remain stock; Save and legacy are unchanged.
+  remain stock. The exact qualified Intel and ARM profiles also enable native new-target PCB Save Copy As; opt out entirely with `AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0` or on ARM only with `AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW=0`. Existing-name collision retries/Cancel, no native overwrite; unsupported Save and legacy remain stock.
 
 ## Deliberately unchanged experiments and alternate workflows
 - `AD17_DXVK=0` (when unset), `DWM_COMPOSITION_OFF=0` and alternative
@@ -58,8 +58,7 @@ review](amd-mvk-depth-transition-preview.md) for test evidence and limits.
 The exact release-binary schematic guard is not a general cross-platform
 performance claim.
 
-- `AD26_OWNER_POPUPS_REVIEW=auto`: inactive-popup presentation enabled only
-  on the exact independently tested Apple Silicon profile. Explicit 0 opts
-  out; Intel remains default off (explicit 1 is an exact-profile review only).
+- `AD26_OWNER_POPUPS_REVIEW=1`: inactive-popup presentation enabled only
+  on the exact independently tested Apple Silicon and Intel profiles. Explicit 0 opts out. The earlier auto value retains its Air-only behavior.
   `AD26_POPUP_TRACE_REVIEW=0` by default. No application activation or
   blanket topmost policy change.

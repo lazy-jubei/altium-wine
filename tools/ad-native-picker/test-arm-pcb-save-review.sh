@@ -17,8 +17,8 @@ for shell in native translated; do
     bad=("${good[@]}"); bad[6]=$((1-translated))
     if ad_native_pcb_save_arm_admitted "${bad[@]}"; then exit 1; fi
 done
-(unset AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW; . "$H/../../config.sh"; [ "$AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW" = 0 ] && [ "$AD26_NATIVE_PCB_NEW_SAVE_REVIEW" = 1 ])
-(AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW=1; . "$H/../../config.sh"; [ "$AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW" = 1 ])
+(unset AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW; . "$H/../../config.sh"; [ "$AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW" = 1 ] && [ "$AD26_NATIVE_PCB_NEW_SAVE_REVIEW" = 1 ])
+(AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW=0; . "$H/../../config.sh"; [ "$AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW" = 0 ])
 grep -Fq '[ "$ad26_external_arm_save_off" != 1 ] || AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW=0' "$H/../../altium-wine.sh"
 grep -Fq '[ "$save_route" = 1 ] && \' "$H/../../altium-wine.sh"
 grep -Fq 'ad_native_open_verify_arm_runtime "$EDITOR_LOADER" "$EDITOR_ARGV0" "$WINE_BIN_DIR" "$PREFIX" "$helper" &&' "$H/../../altium-wine.sh"

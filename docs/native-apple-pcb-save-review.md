@@ -1,6 +1,6 @@
-# Native Apple PCB Save Copy As — RC8 restricted compatibility
+# Native Apple PCB Save Copy As — v1.6.2 restricted compatibility
 
-Default-on only for exact Intel MacPro7,1 / macOS 15.8.3, matching Altium editor SHA, signed x64 runtime, exact helper/module pair and winemac. Explicit opt-out AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0; native Open opt-out also disables. ARM Save remains stock. This is not general Save As, schematic or legacy support.
+Default-on only for exact Intel MacPro7,1 / macOS 15.8.3 and Apple Silicon Mac16,12 / macOS 15.8.4, matching Altium editor SHA, signed x64 runtime, exact helper/module pair and winemac. Explicit opt-out AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0; ARM-only opt-out AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW=0; native Open opt-out also disables. This is not general Save As, schematic or legacy support.
 
 ## Exact scope
 
@@ -105,3 +105,7 @@ mapped sections and 323 DIR64 relocations verified. The existing RC7 shell32
 and signed helper are reused byte-for-byte. Helper edits affect only pure
 QA tests; no new native executable identity is created.
 
+
+## v1.6.2 qualification and limitation
+
+Actual licensed Apple Silicon qualification created and reopened a 7,137,792-byte PCB copy, native Cancel created no file, and existing-name retry then Cancel preserved existing bytes. Intel qualification remains as above. The new helper removes the explicit Windows dialog button, retains existing-name retry/Cancel and the independently enforced new-target guard. Unsupported dialog routes remain stock. Native overwrite is not implemented: normal Wine stock logic calls OnOverwrite and then OnFileOk, and an independent native replacement implementation would need to respect both callbacks plus explicit user confirmation and exact existing regular-file identity. To use the ordinary stock replacement workflow, opt out of native Save. New helper GUI verification remains a release prerequisite.

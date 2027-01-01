@@ -1107,14 +1107,14 @@ ad26_native_open_configure() {
     export WINE_MAC_FILE_DIALOG_HELPER="$helper/ad-native-picker"
     export WINE_MAC_FILE_DIALOG_INTERACTIVE=1 WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT=1
     # Existing Intel admission remains unchanged. ARM qualification requires
-    # a separate literal opt-in in addition to the exact native Open route.
+    # a separate independently validated gate in addition to the exact native Open route.
     local save_route=0
     if [ "$route" = intel ] &&
        ad_native_pcb_save_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}" "$arch" "$vendor" "$arm" "$translated" \
            "$(/usr/sbin/sysctl -n hw.model 2>/dev/null || true)" "$version" "$editor_sha"; then
         save_route=1
     elif [ "$route" = arm-review ] &&
-       ad_native_pcb_save_arm_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}" "${AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW-0}" \
+       ad_native_pcb_save_arm_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}" "${AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW-1}" \
            "${AD26_NATIVE_OPEN-1}" "${AD26_NATIVE_OPEN_ARM_REVIEW-1}" "$arch" "$arm" "$translated" "$model" "$version" "$editor_sha"; then
         save_route=1
     fi
@@ -1135,7 +1135,7 @@ ad26_popup_review_clear() {
 }
 ad26_popup_review_configure() {
     ad26_popup_review_clear
-    local requested="${AD26_OWNER_POPUPS_REVIEW-auto}"
+    local requested="${AD26_OWNER_POPUPS_REVIEW-1}"
     case "$requested" in auto|1) ;; *) [ "${AD26_POPUP_TRACE_REVIEW-0}" = 1 ] || return 0;; esac
     [ "$(uname -s)" = Darwin ] || return 0
     local exe="$1" arch arm translated vendor version major model editor_sha driver helper route fix=0

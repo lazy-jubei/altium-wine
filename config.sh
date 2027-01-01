@@ -122,9 +122,9 @@ RETINA_MODE="auto"
 # Exact inactive-popup compatibility: auto enables only the qualified Apple Silicon profile.
 # 0 opts out; explicit 1 permits reviewed exact Intel profile testing. Trace remains off.
 AD26_POPUP_TRACE_REVIEW="${AD26_POPUP_TRACE_REVIEW-0}"
-AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-auto}"
+AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-1}"
 
 # Exact validated Intel new-target PCB Save Copy As; 0 opts out. ARM remains stock.
 AD26_NATIVE_PCB_NEW_SAVE_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}"
-# Qualification only: explicit ARM PCB Save review within the exact native Open profile.
-AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW-0}"
+# Validated ARM PCB Save within the exact native Open profile; 0 explicitly opts out.
+AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW-1}"

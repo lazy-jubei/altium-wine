@@ -1,4 +1,4 @@
-# Native Apple Open picker — RC7 compatibility preview
+# Native Apple Open picker — v1.6.2 compatibility
 
 Native Open defaults on only for the verified genuine Intel macOS 15+ host
 or exact Apple Silicon `Mac16,12` / macOS 15.8.4 host with native ARM64 or
@@ -9,7 +9,7 @@ matched x64 comdlg32/shell32 payload. Set `AD26_NATIVE_OPEN=0` to opt out or
 `AD26_NATIVE_OPEN_LAZY_DESKTOP=0` retains stock eager Desktop expansion on
 helper-requested Windows fallback; ARM never enables lazy Desktop.
 Other editors, unknown hosts/profiles and mismatched payloads remain stock. Native Cancel is a
-cancellation, not a second Windows dialog. RC8 separately qualifies only new-target PCB Save Copy As on the exact tested Intel profile; see [Save scope](native-apple-pcb-save-review.md). All other Save and legacy paths remain stock. No license, account, or access-control changes.
+cancellation, not a second Windows dialog. v1.6.2 separately qualifies only new-target PCB Save Copy As on the exact tested Intel and Apple Silicon profiles; see [Save scope](native-apple-pcb-save-review.md). All other Save and legacy paths remain stock. No license, account, or access-control changes.
 
 ## Evidence
 
@@ -146,3 +146,5 @@ config and reinstall the verified previous RC4 kit using its standard
 cached installer with `--skip-altium`. Verify both previous x64 module
 digests and canonical signed app identity, and check disposable documents
 remain unchanged. The normal installer refreshes the existing prefix.
+
+For v1.6.2 the explicit Windows chooser control is removed from admitted native dialogs. Unsupported dialog profiles still use stock; set AD26_NATIVE_OPEN=0 to opt out of native Open and Save. Historical QA below describes earlier review UI.

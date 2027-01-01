@@ -20,15 +20,7 @@ Download an Altium installer (online setup executable, offline ZIP, or extracted
 curl -fsSL https://github.com/lazy-jubei/altium-wine/releases/latest/download/install.sh -o install.sh && bash install.sh
 ```
 
-**macOS RC8 preview / update** (use this pinned installer if already running RC8; do not use the stable command to update a preview installation):
-
-```bash
-curl -fsSL https://github.com/lazy-jubei/altium-wine/releases/download/v1.6.2-rc8/install.sh -o install-rc8.sh && \
-  printf "%s  %s\n" 79f7466dafa017bd62c8ffa84ea8d826ab044ef8033f582a25aec4474521d597 install-rc8.sh | shasum -a 256 -c - && \
-  bash install-rc8.sh
-```
-
-See the [RC8 release notes](https://github.com/lazy-jubei/altium-wine/releases/tag/v1.6.2-rc8) for the verified profile limits.
+The v1.6.2 release supersedes the v1.6.2 preview releases. Existing preview installations may use the stable update command above.
 
 This opens a graphical setup window (use `bash install.sh --terminal` for command-line setup).
 
@@ -90,44 +82,36 @@ bash install.sh --build-from-source --altium-installer /path/to/setup
 - [Technical notes, patches, and troubleshooting](docs/technical-notes.md)
 - [Wine sources and build details](docs/wine-sources.md)
 
-### macOS native Open (RC7 preview)
+### macOS native Open
 
 The Apple chooser defaults on only for the verified genuine Intel macOS 15+
 profile or exact Apple Silicon `Mac16,12` / macOS 15.8.4 profile, with the
-matched Altium 26.12.2 editor and signed helper/Wine payload. On Intel,
-**Use Windows dialog…** opens the original chooser without initially
-expanding Desktop; on the exact Apple Silicon profile it uses the unchanged
-stock chooser. Explicit Desktop navigation remains available. Set
+matched Altium 26.12.2 editor and signed helper/Wine payload. Unsupported dialog profiles still use the original chooser; native dialogs no longer show a Windows chooser button. Explicit Desktop navigation remains available. Set
 `AD26_NATIVE_OPEN=0` to disable native Open everywhere,
 `AD26_NATIVE_OPEN_ARM_REVIEW=0` to opt out only on ARM, or
 `AD26_NATIVE_OPEN_LAZY_DESKTOP=0` to opt out of Intel lazy expansion.
 Unsupported hosts/editors and legacy dialogs remain stock.
 See [native Open QA and limitations](docs/native-apple-open-picker.md).
 
-### Native Apple PCB Save Copy As (RC8 preview)
+### Native Apple PCB Save Copy As
 
-On the exact qualified Intel MacPro7,1 / macOS 15.8.3 profile with the matched
-Altium editor, signed runtime, helper and reviewed module pair, the native
+On the exact qualified Intel MacPro7,1 / macOS 15.8.3 and Apple Silicon Mac16,12 / macOS 15.8.4 profiles with the matched Altium editor, signed runtime, helper and reviewed module pair, the native
 chooser supports the observed modern PCB Save Copy As profile for new local
-targets. It never approves replacement of an existing file; the original
-Windows chooser remains available for that workflow. Set
-`AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0` to opt out. Native Open must also be enabled.
-ARM Save, other Save profiles and legacy dialogs remain stock. See
+targets. An existing name is refused with a retry/Cancel choice; native overwrite is not yet supported. Set `AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0` to use ordinary Windows Save dialogs, or `AD26_NATIVE_PCB_NEW_SAVE_ARM_REVIEW=0` to opt out only on ARM. Native Open must also be enabled. Other Save profiles and legacy dialogs remain stock. See
 [scope and QA](docs/native-apple-pcb-save-review.md).
 
-### Local document launch arguments (RC6 preview)
+### Local document launch arguments
 
 Existing absolute local file paths use the verified standard `Z:` mapping
 without starting a separate Wine path-conversion client. Nonstandard mappings
 retain a bounded normal conversion, and intentional early stops are respected.
 See [the path conversion QA and limitations](docs/document-argv.md).
 
-### macOS menu foreground behavior (RC8 preview)
+### macOS menu foreground behavior
 
-On the verified Apple Silicon profile, Altium's File, document-tab context and
+On the verified Apple Silicon and Intel profiles, Altium's File, document-tab context and
 command-search popups now disappear and stop intercepting input when another
 application is foreground. They restore normally on returning to Altium.
 Only the exact observed menu/shadow roles are admitted; modal dialogs,
 unknown profiles, and other applications keep stock behavior. Set
-`AD26_OWNER_POPUPS_REVIEW=0` to opt out. The Intel profile is not default-on
-until separately qualified. See [popup compatibility](tools/ad26-popup-review/README.md).
+`AD26_OWNER_POPUPS_REVIEW=0` to opt out. Both qualified profiles are enabled by default. See [popup compatibility](tools/ad26-popup-review/README.md).
