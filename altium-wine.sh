@@ -1048,7 +1048,7 @@ ad26_native_open_clear() {
         WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT WINE_MAC_FILE_DIALOG_RELEASE_PCB_ONLY \
         WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE WINE_MAC_FILE_DIALOG_INTERACTIVE_PCB_SAVE \
         WINE_MAC_FILE_DIALOG_SAVE WINE_MAC_FILE_DIALOG_LEGACY \
-        WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP
+        WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP WINE_MAC_FILE_DIALOG_REVIEW_PCB_NEW_SAVE
 }
 ad26_native_open_configure() {
     ad26_native_open_clear
@@ -1092,6 +1092,13 @@ ad26_native_open_configure() {
     fi
     export WINE_MAC_FILE_DIALOG_HELPER="$helper/ad-native-picker"
     export WINE_MAC_FILE_DIALOG_INTERACTIVE=1 WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT=1
+    # Private review only, after the exact existing host/editor/runtime/helper
+    # and candidate PE/shell checks. Never enabled by inherited Save flags.
+    if [ "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-0}" = 1 ]; then
+        export WINE_MAC_FILE_DIALOG_RELEASE_PCB_ONLY=1 WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE=1
+        export WINE_MAC_FILE_DIALOG_INTERACTIVE_PCB_SAVE=1 WINE_MAC_FILE_DIALOG_SAVE=1
+        export WINE_MAC_FILE_DIALOG_REVIEW_PCB_NEW_SAVE=1
+    fi
     if [ "$route" = intel ] && ad_native_open_lazy_admitted "${AD26_NATIVE_OPEN_LAZY_DESKTOP-1}" "$arch" "$vendor" "$arm" "$translated"; then
         export WINE_MAC_FILE_DIALOG_REVIEW_LAZY_DESKTOP=1
     fi

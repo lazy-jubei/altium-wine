@@ -123,3 +123,6 @@ RETINA_MODE="auto"
 # 0 opts out; explicit 1 permits reviewed exact Intel profile testing. Trace remains off.
 AD26_POPUP_TRACE_REVIEW="${AD26_POPUP_TRACE_REVIEW-0}"
 AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-auto}"
+
+# Private disposable PCB new-target Save Copy As review only; default stock.
+AD26_NATIVE_PCB_NEW_SAVE_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-0}"

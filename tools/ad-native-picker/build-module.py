@@ -31,8 +31,11 @@ def main():
     p.add_argument('--release-pcb-only', action='store_true')
     p.add_argument('--release-exact-open', action='store_true')
     p.add_argument('--release-open-only', action='store_true')
+    p.add_argument('--review-pcb-new-save', action='store_true')
     p.add_argument('--rebuild-missing-stock-inputs', action='store_true')
     a=p.parse_args()
+    if a.review_pcb_new_save and (a.release_open_only or not a.release_exact_open or a.rebuild_missing_stock_inputs):
+        raise SystemExit('Private PCB new-Save review requires exact Open base, separate from package/rebuild paths')
     if a.rebuild_missing_stock_inputs and not a.release_open_only:
         raise SystemExit('Disposable stock prerequisite rebuild is limited to reviewed Open-only build')
     src,obj,stock,out=[getattr(a,k).resolve() for k in ('wine_source','wine_obj','stock','out')]
@@ -108,6 +111,10 @@ def main():
         if not a.release_exact_open or sha(target) != '5205c69628d95a59b21aa87cd5bb90a04f1a22dada6dbaaebdb9be94c12dc361':
             raise SystemExit('Open-only release requires exact compiled Open/PCB source prerequisite')
         subprocess.run(['patch','-p1','--fuzz=0','-i',str(here/'release-open-only-policy.patch')],cwd=out/'patch-tree',check=True)
+    if a.review_pcb_new_save:
+        if sha(target) != '5205c69628d95a59b21aa87cd5bb90a04f1a22dada6dbaaebdb9be94c12dc361':
+            raise SystemExit('PCB new-Save review requires exact Open/PCB source prerequisite')
+        subprocess.run(['patch','-p1','--fuzz=0','-i',str(here/'review-pcb-save-policy.patch')],cwd=out/'patch-tree',check=True)
 
 
     if a.headless_qa:

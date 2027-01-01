@@ -363,8 +363,43 @@ if CommandLine.arguments.dropFirst().first == "--protocol-test" {
                 && unchanged
         } catch { return false }
     }()
-    print(result && preflight && pcbProfile && retryPolicy ? "PASS native picker protocol, filters and new-only collision preflight" : "FAIL native picker protocol")
-    exit(result && preflight && pcbProfile && retryPolicy ? 0 : 1)
+    // PCB review-specific collision and cancellation tests. All fixtures are
+    // created in our own temporary directory; no chooser or CAD is launched.
+    let pcbCollisions = { () -> Bool in
+        guard let r = pcbRequest else { return false }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let original = folder.appendingPathComponent("Existing.PcbDoc")
+        let old = folder.appendingPathComponent("Existing.PCB")
+        let broken = folder.appendingPathComponent("Broken.PcbDoc")
+        let directory = folder.appendingPathComponent("Folder.PcbDoc", isDirectory: true)
+        let bytes = Data("keep existing bytes".utf8)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try bytes.write(to: original)
+            try bytes.write(to: old)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try FileManager.default.createSymbolicLink(at: broken, withDestinationURL: folder.appendingPathComponent("absent"))
+            let unchanged = try Data(contentsOf: original) == bytes && Data(contentsOf: old) == bytes
+            return r.existingSaveTarget("Existing", index: 0, folder: folder)
+                && r.existingSaveTarget("Existing", index: 3, folder: folder)
+                && r.existingSaveTarget("Existing", index: 4, folder: folder)
+                && r.existingSaveTarget("Existing.PCB", index: 1, folder: folder)
+                && r.existingSaveTarget("Existing.PCB", index: 2, folder: folder)
+                && r.existingSaveTarget("Broken", index: 0, folder: folder)
+                && r.existingSaveTarget("Folder", index: 0, folder: folder)
+                && !r.existingSaveTarget("New", index: 0, folder: folder)
+                && !r.existingSaveTarget("../Existing", index: 0, folder: folder)
+                && !Request.validSaveName("NUL.PcbDoc")
+                && !Request.validSaveName("Board.PcbDoc ")
+                && !Request.validSaveName("../Board.PcbDoc")
+                && Reply.cancelled != Reply.committed && Reply.stock != Reply.committed
+                && Reply.exitCode(Reply.cancelled) == 1 && Reply.exitCode(Reply.stock) == 4
+                && unchanged
+        } catch { return false }
+    }()
+    print(result && preflight && pcbProfile && retryPolicy && pcbCollisions ? "PASS native picker protocol, filters and new-only collision preflight" : "FAIL native picker protocol")
+    exit(result && preflight && pcbProfile && retryPolicy && pcbCollisions ? 0 : 1)
 }
 #endif
 

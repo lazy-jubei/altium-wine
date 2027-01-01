@@ -1,6 +1,7 @@
 # Source-only verification for the exact macOS Open-only release payload.
 # A future helper or PE needs new review; no runtime digest override.
-ad_native_open_pe_sha=a733312ca3d837524955a4c76d4c51801af76a8fb088dd7a78e4a447ebdc85dd
+# Private PCB Save review only; RC7 official remains pinned to its Open-only PE.
+ad_native_open_pe_sha=082cdaa67e041b5bf53e504028bea702dcedd7e65cb8b2cc9c01ab335294fabb
 ad_native_open_shell_sha=ddedf74d1c1bbccfe384521f43bc504b420dcf35bbe80be71a3f3de9a26a8d09
 ad_native_open_stock_shell_sha=cc83ddebec22d7a2daa66ca46484d2f91c730ec13f4fa818229e8b44bf43b5ab
 ad_native_open_stock_pe_sha=2ea443c0e6d87365a5c20f7ce8f31644441e8914a06d3a4fd453e9256741193f

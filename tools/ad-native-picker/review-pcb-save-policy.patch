@@ -1,0 +1,12 @@
+--- a/dlls/comdlg32/itemdlg.c
++++ b/dlls/comdlg32/itemdlg.c
+@@ -3292,4 +3292,9 @@
+      * The latter retains its original distinct flag and exact five masks.
+      * No generic / no-sink / legacy / DXP / Sch Save native routes. */
++    /* Private new-target-only PCB Save review. Never admitted by the released
++     * launcher. Existing exact PCB flags, owner, masks, callbacks and path
++     * validation below remain mandatory; Open admission is unchanged. */
++    if (saving && (GetEnvironmentVariableW(L"WINE_MAC_FILE_DIALOG_REVIEW_PCB_NEW_SAVE", enabled, ARRAY_SIZE(enabled)) != 1 ||
++        enabled[0] != L'1')) return E_NOTIMPL;
+     if (wcsicmp(name, L"X2.EXE") || legacy || This->filetypeindex != 0 ||
+         !This->psi_setfolder || !This->psi_defaultfolder) return E_NOTIMPL;
