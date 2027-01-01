@@ -864,13 +864,12 @@ final class SavePickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanel
 }
 
 // Exact new-file-only interactive AD Save profile. Existing targets always
-// remain in original Windows/Altium workflow; AppKit never accepts overwrite.
+// are refused; AppKit never accepts overwrite. Unsupported callbacks still use stock.
 final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanelDelegate {
     let request: Request
     private let link: InteractiveLink
     private var began = false, presented = false, completed = false, waitingKey = false
     private var interactiveReady = false, reverting = false, busy = false, collisionNotice = false
-    private var pendingCollisionFallback = false
     private var lastNameTransition: SaveNameTransition?
     private var pendingNameRetry = false
     private var reopenAfterCancel: SaveNameTransition?
@@ -959,11 +958,6 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
            (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true { fields.append(url.path) }
         _ = exchange("save-selection", fields)
     }
-    @objc private func useWindowsDialog(_ sender: Any?) {
-        if interactiveReady, let p = panel, let folder = p.directoryURL, folder.isFileURL,
-           ensureFolder(folder) { _ = exchange("save-type", [String(index), p.nameFieldStringValue]) }
-        finish(Reply.stock)
-    }
     @objc private func selectTypeItem(_ sender: NSMenuItem) {
         guard let menu, sender.menu === menu.menu, let next = IndexedFilterMenu.index(sender, in: request.filters),
               menu.selectItem(withTag: next) else { finish(Reply.stock, notice: true); return }
@@ -1035,7 +1029,7 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
 #endif
         // A stale visible old-format filename must not be silently saved
         // as name.PcbDoc.pcb. Let the user explicitly enter the intended
-        // filename (or use the original Windows dialog) and confirm again.
+        // filename and confirm again.
         if let transition = lastNameTransition,
            transition.needsExplicitCorrection(confirmed: filename, index: index, folder: panel?.directoryURL) {
             guard terminal == nil, interactiveReady, !busy, !collisionNotice else { return nil }
@@ -1043,12 +1037,10 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
             collisionNotice = true
             let a = NSAlert()
             a.messageText = "Check the filename for the selected file type."
-            a.informativeText = "Enter the filename with the selected format extension, or use the Windows dialog. No file has been saved."
+            a.informativeText = "Enter the filename with the selected format extension. No file has been saved."
             a.addButton(withTitle: "Edit filename")
-            a.addButton(withTitle: "Use Windows dialog…")
-            let response = a.runModal()
+            a.runModal()
             collisionNotice = false
-            if response == .alertSecondButtonReturn { pendingCollisionFallback = true }
             return nil
         }
         let normalized = request.saveName(filename, index: index)
@@ -1056,21 +1048,14 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
         // processing; nil leaves the Save panel onscreen without saving.
         guard let p = panel, let folder = p.directoryURL,
               request.existingSaveTarget(filename, index: index, folder: folder) else { return normalized }
-        guard interactiveReady, terminal == nil, !busy, !collisionNotice, !pendingCollisionFallback else { return nil }
+        guard interactiveReady, terminal == nil, !busy, !collisionNotice else { return nil }
         collisionNotice = true
         let a = NSAlert()
         a.messageText = "This file already exists."
-        a.informativeText = "Choose a new filename, or use the Windows dialog for Altium’s original replace confirmation."
+        a.informativeText = "Choose a new filename. No file has been saved."
         a.addButton(withTitle: "Choose another name")
-        a.addButton(withTitle: "Use Windows dialog…")
-        let response = a.runModal()
+        a.runModal()
         collisionNotice = false
-        if response == .alertSecondButtonReturn {
-            // The Save panel's nested modal run loop need not service the
-            // main dispatch queue. Defer until its existing modal-mode timer
-            // ticks, after this documented nil/veto callback has unwound.
-            pendingCollisionFallback = true
-        }
         return nil
     }
     private func existingTarget(_ url: URL) -> Bool {
@@ -1084,7 +1069,7 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
         let exact = url.deletingLastPathComponent().appendingPathComponent(normalized)
         if existingTarget(exact) {
             throw NSError(domain: "AltiumNativeLocalPicker", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "Choose a new filename, or use the Windows dialog to replace an existing file."])
+                          userInfo: [NSLocalizedDescriptionKey: "Choose a new filename. No file has been saved."])
         }
     }
     private func makePanel(folder: URL, name: String) -> NSSavePanel? {
@@ -1102,8 +1087,8 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
         m.target = self; m.action = #selector(selectType(_:))
         m.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         m.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
-        let rows = [NSStackView(views: [NSTextField(labelWithString: "File type"), m]),
-                    NSStackView(views: [NSTextField(labelWithString: "New local files only"), NSButton(title: "Use Windows dialog…", target: self, action: #selector(useWindowsDialog(_:)))])]
+        let rows: [NSView] = [NSStackView(views: [NSTextField(labelWithString: "File type"), m]),
+                    NSTextField(labelWithString: "New local files only")]
         let accessory = NSStackView(views: rows); accessory.orientation = .vertical; accessory.alignment = .leading
         accessory.edgeInsets = NSEdgeInsets(top: 6,left: 16,bottom: 6,right: 16); p.accessoryView = accessory
         // Set all user state before presentation. Do not fire local
@@ -1127,15 +1112,9 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
                 // Wine cancellation/fallback always takes precedence over a
                 // queued UI request. No IPC from a nested collision alert.
                 if let status = self.link.status() {
-                    self.pendingCollisionFallback = false; self.pendingNameRetry = false; self.reopenAfterCancel = nil
+                    self.pendingNameRetry = false; self.reopenAfterCancel = nil
                     if status == "STOCK" { self.finish(Reply.stock, notice: true) }
                     else { self.finish(Reply.cancelled) }
-                    return
-                }
-                if self.pendingCollisionFallback && self.interactiveReady && !self.busy && !self.collisionNotice {
-                    self.pendingCollisionFallback = false
-                    self.pendingNameRetry = false; self.reopenAfterCancel = nil
-                    self.useWindowsDialog(nil)
                     return
                 }
                 // The cancellation we initiate must unwind the current
@@ -1157,8 +1136,7 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
 #endif
                     guard t.mayRetry(current: current, index: self.index, folder: panel.directoryURL),
                           Request.validSaveName(t.destination),
-                          t.folder.standardizedFileURL == self.acceptedFolder?.standardizedFileURL,
-                          !self.pendingCollisionFallback else { return }
+                          t.folder.standardizedFileURL == self.acceptedFolder?.standardizedFileURL else { return }
                     // The remote editor ignored live nameFieldStringValue
                     // changes despite correct local model. Re-present a fresh
                     // native panel with exact name, folder and type pre-set.
@@ -1203,14 +1181,18 @@ final class InteractiveSavePickerDelegate: NSObject, NSApplicationDelegate, NSOp
                 guard Request.validSaveName(normalized) else { terminal = Reply.cancelled; break }
                 if normalized != url.lastPathComponent { p.nameFieldStringValue = normalized; continue }
                 // Defensive check after AppKit returns, even if validation did not run.
-                if existingTarget(url) { finish(Reply.stock, notice: true); break }
+                if existingTarget(url) {
+                    let a = NSAlert(); a.messageText = "This file already exists."
+                    a.informativeText = "Choose a new filename. No file has been saved."
+                    a.addButton(withTitle: "Choose another name"); a.runModal(); continue
+                }
                 guard ensureFolder(url.deletingLastPathComponent()) else { if terminal == nil { continue }; break }
                 guard exchange("save-type", [String(index), p.nameFieldStringValue]) == "OK" else { break }
                 switch exchange("save-accept", [url.path, p.nameFieldStringValue]) {
                 case "OK": terminal = Reply.committed
                 case "VETO":
                     let a = NSAlert(); a.messageText = "Altium did not accept this new file."
-                    a.informativeText = "Choose another filename, or use the Windows dialog."
+                    a.informativeText = "Choose another filename."
                     a.addButton(withTitle: "Choose another file"); a.runModal()
                 default: break
                 }
