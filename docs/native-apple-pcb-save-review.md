@@ -1,14 +1,12 @@
-# Native Apple PCB Save Copy As — separate private source review
+# Native Apple PCB Save Copy As — RC8 restricted compatibility
 
-**Private review built and statically verified; not released, installed or GUI-qualified.** RC6/RC7 Open-only
-module and package policy are unchanged. This review is explicitly not a
-claim of general Save As, schematic save, or legacy support.
+Default-on only for exact Intel MacPro7,1 / macOS 15.8.3, matching Altium editor SHA, signed x64 runtime, exact helper/module pair and winemac. Explicit opt-out AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0; native Open opt-out also disables. ARM Save remains stock. This is not general Save As, schematic or legacy support.
 
 ## Exact scope
 
 The existing audited source chain already implements a separate NSSavePanel
-and COM interactive new-file chooser; the release Open-only build explicitly
-returns E_NOTIMPL for every Save, so production never reaches it. The
+and COM interactive new-file chooser; the prior RC7 Open-only build explicitly
+returns E_NOTIMPL for every Save. The
 stock-observed PCB Save Copy As profile uses X2.EXE modern IFileSaveDialog,
 options 0x02008800, one sink, initial type index 0, both set/default folder
 pointers, PcbDoc default extension and initial filename, and five ordered
@@ -19,7 +17,7 @@ The review builder requires exact cumulative prerequisite source SHA
 separate `--review-pcb-new-save` flag instead of `--release-open-only`.
 A new runtime gate additionally requires literal
 `WINE_MAC_FILE_DIALOG_REVIEW_PCB_NEW_SAVE=1`; the ordinary launcher clears
-it and all four pre-existing Save admission variables. The separate review launcher will explicitly export all five Save flags only if AD26_NATIVE_PCB_NEW_SAVE_REVIEW=1, after existing exact host/editor/runtime/helper and new PE checks. Default is 0; published RC7 is unaffected. Excluded: SchDoc,
+it and all four pre-existing Save admission variables. The RC8 launcher exports all five Save flags only on the exact qualified Intel profile after signed runtime, helper, Winemac and PE checks. Explicit 0 opts out; published earlier versions are unaffected. Excluded: SchDoc,
 DXP, legacy A/W GetSaveFileName/GetOpenFileName, folder chooser, cloud,
 virtual namespaces, custom dialogs, unknown masks/options, arbitrary vendor
 providers, or arbitrary profile guesses. Keep stock until independently
@@ -48,11 +46,9 @@ semantics and file association are not reimplemented.
 
 The prototype has a special bounded internal modal re-presentation for a
 stale AppKit save-field extension on actual format selection. Distinguishing
-internal cancellation from user Cancel remains a GUI qualification item.
-Do not admit by default if rapid Cancel/type transitions reopen native or
-stock UI, duplicate dialogs, or alter the selected path.
+internal cancellation from user Cancel remains a GUI qualification item for non-default format changes. Do not infer broader Save-format coverage.
 
-## Qualification plan (after independent exact build/hash review)
+## Wider qualification checklist (not all cases tested)
 
 1. Build in a separate scratch output using existing complete configured Wine
    11.16 source/object tree and exact stock x64 donor. Same flags as official
@@ -98,7 +94,7 @@ stock UI, duplicate dialogs, or alter the selected path.
 
 Current pure tests: existing exact Open and PCB predicates, explicit
 review opt-in guard (20 assertions), Swift protocol/format/transitions and
-private collision fixture tests, all without CAD/prefix launch. Actual GUI qualification is pending.
+private collision fixture tests, all without CAD/prefix launch. Actual licensed Intel GUI qualification of the default PCB copy format passed in the combined candidate: normal native Open of a disposable PCB, Save Copy As produced a new 7,342,080-byte board that opened through native Apple Open and rendered normally. A subsequent native cancellation created no copy. Selecting an existing disposable filename refused replacement; explicit Windows fallback retained that filename and cancelled. Original and collision fixture hashes were unchanged. Normal editor close and release of the temporary available seat passed. ARM combined native Open/Cancel and both PCB renders passed, but ARM Save was not tested with a license and remains stock. No claim for all five format rows or rapid format switching.
 The exact privacy-clean review PE is
 082cdaa67e041b5bf53e504028bea702dcedd7e65cb8b2cc9c01ab335294fabb,
 built from RC7 lazy-Open source 94c33b00133491fab98dfb5e6c674e6c2a9e6bce8ebc9c5e10374bb60f54db05

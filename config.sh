@@ -124,5 +124,5 @@ RETINA_MODE="auto"
 AD26_POPUP_TRACE_REVIEW="${AD26_POPUP_TRACE_REVIEW-0}"
 AD26_OWNER_POPUPS_REVIEW="${AD26_OWNER_POPUPS_REVIEW-auto}"
 
-# Private disposable PCB new-target Save Copy As review only; default stock.
-AD26_NATIVE_PCB_NEW_SAVE_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-0}"
+# Exact validated Intel new-target PCB Save Copy As; 0 opts out. ARM remains stock.
+AD26_NATIVE_PCB_NEW_SAVE_REVIEW="${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}"

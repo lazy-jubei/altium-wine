@@ -9,8 +9,7 @@ matched x64 comdlg32/shell32 payload. Set `AD26_NATIVE_OPEN=0` to opt out or
 `AD26_NATIVE_OPEN_LAZY_DESKTOP=0` retains stock eager Desktop expansion on
 helper-requested Windows fallback; ARM never enables lazy Desktop.
 Other editors, unknown hosts/profiles and mismatched payloads remain stock. Native Cancel is a
-cancellation, not a second Windows dialog. All Save and legacy paths remain
-stock. No license, account, or access-control changes.
+cancellation, not a second Windows dialog. RC8 separately qualifies only new-target PCB Save Copy As on the exact tested Intel profile; see [Save scope](native-apple-pcb-save-review.md). All other Save and legacy paths remain stock. No license, account, or access-control changes.
 
 ## Evidence
 

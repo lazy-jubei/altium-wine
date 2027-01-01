@@ -16,8 +16,8 @@ assert 'a.review_pcb_new_save and (a.release_open_only or not a.release_exact_op
 assert '5205c69628d95a59b21aa87cd5bb90a04f1a22dada6dbaaebdb9be94c12dc361' in builder
 launch = (here.parents[1] / 'altium-wine.sh').read_text()
 assert launch.count('WINE_MAC_FILE_DIALOG_REVIEW_PCB_NEW_SAVE') == 2
-assert launch.index('ad_native_open_verify_payload') < launch.index('if [ "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-0}" = 1 ]')
-assert launch.index('if [ "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-0}" = 1 ]') < launch.index('WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE=1')
+assert launch.index('ad_native_open_verify_payload') < launch.index('ad_native_pcb_save_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}"')
+assert launch.index('ad_native_pcb_save_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}"') < launch.index('WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE=1')
 assert launch.count('WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE=1') == 1
 harness = r'''
 #include <assert.h>

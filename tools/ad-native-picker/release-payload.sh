@@ -1,6 +1,6 @@
-# Source-only verification for the exact macOS Open-only release payload.
+# Source-only verification for exact macOS Open and qualified PCB Save payload.
 # A future helper or PE needs new review; no runtime digest override.
-# Private PCB Save review only; RC7 official remains pinned to its Open-only PE.
+# RC8 exact PCB new-target Save gate; other platforms preserve stock Save.
 ad_native_open_pe_sha=082cdaa67e041b5bf53e504028bea702dcedd7e65cb8b2cc9c01ab335294fabb
 ad_native_open_shell_sha=ddedf74d1c1bbccfe384521f43bc504b420dcf35bbe80be71a3f3de9a26a8d09
 ad_native_open_stock_shell_sha=cc83ddebec22d7a2daa66ca46484d2f91c730ec13f4fa818229e8b44bf43b5ab
@@ -87,4 +87,11 @@ ad_native_open_verify_arm_runtime() {
         /usr/bin/lipo "$helper/Altium Native File Picker.app/Contents/MacOS/ad-native-picker" -verify_arch arm64 x86_64 2>/dev/null &&
         /usr/bin/codesign --verify --strict -R='identifier "local.altium-wine.altium-designer" and certificate leaf = H"25c1f34c598bb5e88893816de78e7fb382f6d8ff"' "$editor_loader" 2>/dev/null &&
         /usr/bin/codesign --verify --strict -R='identifier "local.altium-wine.altium-designer" and certificate leaf = H"25c1f34c598bb5e88893816de78e7fb382f6d8ff"' "$signed_server" 2>/dev/null
+}
+
+# Narrow tested Intel profile for PCB Save Copy As; never infer ARM eligibility.
+ad_native_pcb_save_admitted() {
+    ad_native_open_lazy_admitted "$1" "$2" "$3" "$4" "$5" &&
+        [ "$6" = MacPro7,1 ] && [ "$7" = 15.8.3 ] &&
+        [ "$8" = "$ad_native_open_editor_sha" ]
 }

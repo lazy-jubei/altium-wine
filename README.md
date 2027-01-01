@@ -89,8 +89,19 @@ stock chooser. Explicit Desktop navigation remains available. Set
 `AD26_NATIVE_OPEN=0` to disable native Open everywhere,
 `AD26_NATIVE_OPEN_ARM_REVIEW=0` to opt out only on ARM, or
 `AD26_NATIVE_OPEN_LAZY_DESKTOP=0` to opt out of Intel lazy expansion.
-Unsupported hosts/editors, Save and legacy dialogs remain stock.
+Unsupported hosts/editors and legacy dialogs remain stock.
 See [native Open QA and limitations](docs/native-apple-open-picker.md).
+
+### Native Apple PCB Save Copy As (RC8 preview)
+
+On the exact qualified Intel MacPro7,1 / macOS 15.8.3 profile with the matched
+Altium editor, signed runtime, helper and reviewed module pair, the native
+chooser supports the observed modern PCB Save Copy As profile for new local
+targets. It never approves replacement of an existing file; the original
+Windows chooser remains available for that workflow. Set
+`AD26_NATIVE_PCB_NEW_SAVE_REVIEW=0` to opt out. Native Open must also be enabled.
+ARM Save, other Save profiles and legacy dialogs remain stock. See
+[scope and QA](docs/native-apple-pcb-save-review.md).
 
 ### Local document launch arguments (RC6 preview)
 

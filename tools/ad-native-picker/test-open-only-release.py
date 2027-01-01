@@ -15,9 +15,9 @@ launch=(p.parents[1]/'altium-wine.sh').read_text()
 assert 'ad_native_open_verify_payload "$MODULES/comdlg32.dll"' in release
 assert 'NATIVE_OPEN_SOURCE_ASSET' in release
 assert 'ad26_native_open_clear' in launch and 'WINE_MAC_FILE_DIALOG_RELEASE_OPEN_EXACT=1' in launch
-# Private review launcher exact default-off block, separate from Open-only builder.
+# Qualified release launcher narrow Save gate, separate from Open-only builder.
 assert launch.count('WINE_MAC_FILE_DIALOG_INTERACTIVE_SAVE=1') == 1
-assert 'if [ "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-0}" = 1 ]' in launch
+assert 'ad_native_pcb_save_admitted "${AD26_NATIVE_PCB_NEW_SAVE_REVIEW-1}"' in launch
 with tempfile.TemporaryDirectory(prefix='open-only-policy-test-') as t:
     d=Path(t)
     (d/'guard.c').write_text('#include <assert.h>\n#define E_NOTIMPL 0\nstatic int gate(int saving){\n'+guard+'\nreturn 1;\n}\nint main(void){assert(!gate(1));assert(gate(0));}\n')
