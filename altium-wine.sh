@@ -1024,12 +1024,19 @@ hold_run_lock() {
         exec </dev/null >/dev/null 2>&1
         while kill -0 "$owner" 2>/dev/null; do sleep 1; done
     ) &
+    AD_RUN_LOCK_HELPER=$!
 }
 
 cmd_run() {
-    local status=0
+    local status=0 AD_RUN_LOCK_HELPER=""
+    . "$KIT_DIR/tools/run-admission.sh"
     exec 9>>"$WORK_ROOT/.altium-run.lock" || die "Couldn't open the Altium run lock in $WORK_ROOT."
     /usr/bin/lockf -s -t 4 9 || status=$?
+    if [ "$status" = 75 ] && ad_run_duplicate_start "$WORK_ROOT" "${ALTIUM_WINE_LAUNCHER-0}" "$#"; then
+        exec 9>&-
+        say "Altium Designer startup is already in progress; ignoring duplicate app launch."
+        return 0
+    fi
     if [ "$status" = 75 ] &&
        (exec 9>&-; offer_force_quit "Altium Designer is already running or still closing."); then
         status=0
@@ -1040,6 +1047,7 @@ cmd_run() {
         # Clear it before setup/argv conversion, never after a new stop.
         rm -f "$WORK_ROOT/.altium-stopped"
         hold_run_lock
+        ad_run_publish_admission "$WORK_ROOT" "$$" "$AD_RUN_LOCK_HELPER" || true
     fi
     exec 9>&-
     case "$status" in
