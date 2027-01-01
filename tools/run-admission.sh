@@ -32,10 +32,11 @@ ad_run_publish_admission() (
 ad_run_duplicate_start() {
     local root="$1" launcher="$2" argc="$3" marker="$1/.altium-run-admission" born owner helper saved_birth extra actual_birth now holders
     [ "$launcher" = 1 ] && [ "$argc" = 0 ] || return 1
+    [ ! -e "$root/.altium-stopped" ] && [ ! -L "$root/.altium-stopped" ] || return 1
     ad_run_marker_regular "$marker" "$UID" || return 1
     {
         IFS= read -r born && IFS= read -r owner && IFS= read -r helper && IFS= read -r saved_birth &&
-            ! IFS= read -r extra
+            ! IFS= read -r extra && [ -z "$extra" ]
     } < "$marker" || return 1
     [[ "$owner" =~ ^[1-9][0-9]{0,8}$ && "$helper" =~ ^[1-9][0-9]{0,8}$ ]] || return 1
     actual_birth="$(/bin/ps -o lstart= -p "$owner" 2>/dev/null)" || return 1

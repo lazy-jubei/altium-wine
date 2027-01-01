@@ -23,6 +23,7 @@ ad_run_publish_admission "$t" "$$" 222
 ad_run_marker_regular "$m" "$UID"
 run_lock_holders(){ printf '222\n'; }
 ad_run_duplicate_start "$t" 1 0
+touch "$t/.altium-stopped";! ad_run_duplicate_start "$t" 1 0;rm "$t/.altium-stopped"
 ! ad_run_duplicate_start "$t" 1 1
 run_lock_holders(){ printf '333\n'; }
 ! ad_run_duplicate_start "$t" 1 0
