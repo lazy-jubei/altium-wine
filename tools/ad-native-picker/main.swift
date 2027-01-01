@@ -510,10 +510,7 @@ final class PickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanelDele
         }
         return result
     }
-    @objc private func useWindowsDialog(_ sender: Any?) {
-        finishInteractive(Reply.stock)
-        if request.legacy && !request.interactive { panel?.cancel(nil) }
-    }
+
     @discardableResult private func ensureFolder(_ url: URL) -> Bool {
         if url.standardizedFileURL == acceptedFolder?.standardizedFileURL { return true }
         switch exchange("folder", [url.path]) {
@@ -644,9 +641,7 @@ final class PickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanelDele
                 let row = NSStackView(views: [NSTextField(labelWithString: "File type"), m])
                 var views: [NSView] = [row]
                 if request.interactive || request.legacy {
-                    let fallback = NSButton(title: "Use Windows dialog…", target: self, action: #selector(useWindowsDialog(_:)))
-                    let choice = NSStackView(views: [NSTextField(labelWithString: "Local files only"), fallback])
-                    views.append(choice)
+                    views.append(NSTextField(labelWithString: "Local files only"))
                 }
                 let accessory = NSStackView(views: views)
                 accessory.orientation = .vertical
@@ -656,8 +651,7 @@ final class PickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanelDele
             }
         }
         if request.legacy && request.filters.isEmpty {
-            let fallback = NSButton(title: "Use Windows dialog…", target: self, action: #selector(useWindowsDialog(_:)))
-            let accessory = NSStackView(views: [NSTextField(labelWithString: "Local files only"), fallback])
+            let accessory = NSStackView(views: [NSTextField(labelWithString: "Local files only")])
             accessory.edgeInsets = NSEdgeInsets(top: 6,left: 16,bottom: 6,right: 16)
             p.accessoryView = accessory; p.isAccessoryViewDisclosed = true
         }
@@ -704,7 +698,7 @@ final class PickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanelDele
                     case "OK": terminalReply = Reply.committed
                     case "VETO":
                         let alert = NSAlert(); alert.messageText = "Altium did not accept this selection."
-                        alert.informativeText = "Choose another file, or use the Windows dialog."
+                        alert.informativeText = "Choose another file."
                         alert.addButton(withTitle: "Choose another file")
                         alert.runModal()
                     default: break
@@ -772,7 +766,6 @@ final class SavePickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanel
         if !presented { DispatchQueue.main.async { self.present() } }
         else if waitingKey { waitingKey = false; panel?.makeKeyAndOrderFront(nil) }
     }
-    @objc private func useWindowsDialog(_ sender: Any?) { fallback = true; panel?.cancel(nil) }
     @objc private func selectTypeItem(_ sender: NSMenuItem) {
         guard let menu, sender.menu === menu.menu,
               let validIndex = IndexedFilterMenu.index(sender, in: request.filters),
@@ -836,8 +829,7 @@ final class SavePickerDelegate: NSObject, NSApplicationDelegate, NSOpenSavePanel
             m.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
             rows.append(NSStackView(views: [NSTextField(labelWithString: "File type"), m]))
         }
-        rows.append(NSStackView(views: [NSTextField(labelWithString: "Local files only"),
-            NSButton(title: "Use Windows dialog…", target: self, action: #selector(useWindowsDialog(_:)))]))
+        rows.append(NSTextField(labelWithString: "Local files only"))
         let accessory = NSStackView(views: rows); accessory.orientation = .vertical; accessory.alignment = .leading
         accessory.edgeInsets = NSEdgeInsets(top: 6,left: 16,bottom: 6,right: 16)
         p.accessoryView = accessory
