@@ -8,9 +8,13 @@ was tested on Ubuntu 24.04 (X11) with Altium Designer 26.12.2.
 Download the release installer and run it. Have your Altium online setup
 executable, offline ZIP, or extracted setup folder ready.
 
+**Stable Linux release** (GitHub `latest` excludes prereleases):
+
 ```sh
 curl -fsSL https://github.com/lazy-jubei/altium-wine/releases/latest/download/install.sh -o install.sh && bash install.sh
 ```
+
+If testing a prerelease, re-run that release’s pinned `install.sh` asset instead of this stable link; otherwise a preview installation may be downgraded.
 
 ### Graphical setup
 

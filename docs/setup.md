@@ -16,9 +16,21 @@ To uninstall, re-run `install.sh` and choose **Uninstall…** (or run `bash inst
 
 Download and run the installer from the [latest release](https://github.com/lazy-jubei/altium-wine/releases/latest).
 
+**Stable release** (GitHub `latest` excludes prereleases):
+
 ```bash
 curl -fsSL https://github.com/lazy-jubei/altium-wine/releases/latest/download/install.sh -o install.sh && bash install.sh
 ```
+
+**macOS RC8 preview / update** (use this pinned installer if already running RC8; do not use the stable command to update a preview installation):
+
+```bash
+curl -fsSL https://github.com/lazy-jubei/altium-wine/releases/download/v1.6.2-rc8/install.sh -o install-rc8.sh && \
+  printf "%s  %s\n" 79f7466dafa017bd62c8ffa84ea8d826ab044ef8033f582a25aec4474521d597 install-rc8.sh | shasum -a 256 -c - && \
+  bash install-rc8.sh
+```
+
+See the [RC8 release notes](https://github.com/lazy-jubei/altium-wine/releases/tag/v1.6.2-rc8) for the verified profile limits.
 
 Choose an online setup executable, offline setup folder, or offline ZIP from
 your Altium account in the setup window. You can also pass the path with
